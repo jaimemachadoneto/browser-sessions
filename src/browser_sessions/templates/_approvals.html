@@ -1,0 +1,56 @@
+{% from "_ui.html" import icon %}
+
+{# One request waiting for the owner: what it answers (or who a new email goes to),
+   what would be sent, and the decision. #}
+{% macro approval_card(a, csrf, i=0) -%}
+{% set new_email = a.args.get("to") is iterable and a.args.get("to") is not string %}
+<article class="card approval rise" style="--i: {{ i }}" id="request-{{ a.id }}">
+  <div class="approval-head">
+    <div class="who">{{ icon("send") }} <span>{{ "New email" if new_email else "Reply" }} waiting for you</span></div>
+    <span class="muted small">#{{ a.id }} · <time data-ts="{{ a.created_at }}" data-relative></time></span>
+  </div>
+  {% if new_email %}
+  <div>
+    <div class="label-caps">To</div>
+    <div class="thread"><strong>{{ a.args.to | join(", ") }}</strong></div>
+    <div class="label-caps" style="margin-top:8px">Subject</div>
+    <div class="thread">{{ a.args.get("subject", "") }}</div>
+  </div>
+  {% else %}
+  <div>
+    <div class="label-caps">In reply to</div>
+    <div class="thread">{{ a.context[:600] }}{% if a.context | length > 600 %}…{% endif %}</div>
+    {% if a.context | length > 600 %}
+    <details class="original"><summary>Show the whole message</summary><div class="thread">{{ a.context }}</div></details>
+    {% endif %}
+  </div>
+  {% endif %}
+  <div>
+    <div class="label-caps">{{ "The agent's email" if new_email else "The agent's reply" }}</div>
+    <div class="bubble">{{ a.args.get("body") if a.args.get("body") is not none else a.args }}</div>
+  </div>
+  <div class="decision">
+    <form method="post" action="/admin/approvals/{{ a.id }}/reject" id="reject-{{ a.id }}" style="display:contents">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <textarea name="note" rows="1" maxlength="1000" placeholder="Note if you reject (optional)" aria-label="Note for the agent"></textarea>
+    </form>
+    <button class="btn danger-ghost" form="reject-{{ a.id }}" data-busy>{{ icon("x") }} Reject</button>
+    <form method="post" action="/admin/approvals/{{ a.id }}/approve" style="display:contents">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn success" data-busy>{{ icon("check") }} Approve and send</button>
+    </form>
+  </div>
+</article>
+{%- endmacro %}
+
+{% macro decided_rows(decided) -%}
+{% for a in decided %}
+<div class="history-row">
+  <span class="status {{ a.status }}">{{ a.status | capitalize }}</span>
+  <div class="what">
+    <p>{{ a.args.get("body", "")[:110] }}</p>
+    <p class="muted small">#{{ a.id }}{% if a.decided_by %} · {{ a.decided_by }}{% endif %}{% if a.decided_at %} · <time data-ts="{{ a.decided_at }}" data-relative></time>{% endif %}{% if a.note and a.status != "sent" %} · {{ a.note }}{% endif %}</p>
+  </div>
+</div>
+{% endfor %}
+{%- endmacro %}

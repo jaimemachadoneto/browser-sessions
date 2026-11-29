@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% from "_ui.html" import icon %}
+{% block title %}Token · Browser sessions{% endblock %}
+{% block content %}
+<a class="crumb" href="/admin/sessions/{{ session.record.name }}">{{ icon("back") }} {{ session.record.name }}</a>
+<div class="page-head rise">
+  <div>
+    <h1>{% if created %}Session created{% else %}New token: {{ info.label }}{% endif %}</h1>
+    <p class="muted">Copy the token now: only its fingerprint is kept, so it can't be shown again.{% if revoked %} {{ revoked }} other token{{ 's' if revoked != 1 }} stopped working.{% endif %}</p>
+  </div>
+</div>
+<section class="card reveal rise" style="--i:1;max-width:760px">
+  <dl class="kv">
+    <dt>MCP address</dt>
+    <dd><div class="copyline"><code>{{ public_url }}/{{ session.record.name }}/mcp</code><button class="btn ghost small" data-copy>{{ icon("copy") }} Copy</button></div></dd>
+    <dt>Bearer token</dt>
+    <dd><div class="copyline secret"><code>{{ token }}</code><button class="btn primary small" data-copy>{{ icon("copy") }} Copy</button></div></dd>
+    <dt>Label</dt><dd>{{ info.label }}</dd>
+    <dt>Expires</dt><dd>{% if info.expires_at %}<time data-ts="{{ info.expires_at }}"></time>{% else %}Never{% endif %}</dd>
+  </dl>
+</section>
+<div class="btn-row rise" style="--i:2;margin-top:16px">
+  <a class="btn primary" href="/admin/sessions/{{ session.record.name }}/view">{{ icon("monitor") }} Open live view and sign in</a>
+  <a class="btn ghost" href="/admin/sessions/{{ session.record.name }}">{{ icon("sliders") }} Session settings</a>
+</div>
+{% endblock %}

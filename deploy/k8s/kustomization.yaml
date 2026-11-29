@@ -1,0 +1,23 @@
+# Reference manifests. Adapt into your GitOps repo: set the host, the ingress
+# class and LAN-only restriction your cluster uses, and the secret source.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: browser-sessions
+resources:
+  - namespace.yaml
+  - pvc.yaml
+  - deployment.yaml
+  - service.yaml
+  - ingress.yaml
+  - networkpolicy.yaml
+configMapGenerator:
+  - name: browser-sessions
+    literals:
+      - BWS_PUBLIC_URL=https://bwsessions.example.com
+      - BWS_OIDC_ISSUER=https://CHANGE-ME-your-idp
+      - BWS_OIDC_CLIENT_ID=browser-sessions
+      - BWS_ADMIN_EMAILS=CHANGE-ME@example.com
+      - BWS_TIMEZONE=Europe/Madrid
+      - BWS_LOCALE=es-ES
+# Secret `browser-sessions` (create it with your secret tooling, e.g. SOPS or
+# External Secrets): BWS_SECRET_KEY (48+ random chars), BWS_OIDC_CLIENT_SECRET.

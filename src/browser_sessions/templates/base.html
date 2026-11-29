@@ -1,0 +1,54 @@
+{% from "_ui.html" import icon %}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#4f46e5">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>{% block title %}Browser sessions{% endblock %}</title>
+  <link rel="icon" href="/admin/static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/admin/static/admin.css">
+</head>
+<body>
+  {% if auth_off %}<div class="banner">{{ icon("alert") }} Sign-in is off: local testing only</div>{% endif %}
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/admin"><span class="brand-mark">{{ icon("globe") }}</span><span>Browser sessions</span></a>
+      {% if user %}
+      <nav class="nav" aria-label="Main">
+        <a href="/admin" class="{{ 'active' if nav == 'sessions' }}">{{ icon("sessions") }} Sessions
+          <span class="badge" data-pending title="Waiting for your approval" {{ 'hidden' if not pending_count }}>{{ pending_count }}</span></a>
+        <a href="/admin/sessions/new" class="{{ 'active' if nav == 'new' }}">{{ icon("plus") }} New session</a>
+      </nav>
+      <span class="spacer"></span>
+      <div class="user">
+        <span class="who">{{ user }}</span>
+        <span class="avatar" aria-hidden="true">{{ user[:1] | upper }}</span>
+        {% if not auth_off %}
+        <form method="post" action="/admin/logout">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="linkbtn" title="Sign out" aria-label="Sign out">{{ icon("logout") }}</button>
+        </form>
+        {% endif %}
+      </div>
+      {% endif %}
+    </div>
+  </header>
+
+  <main>{% block content %}{% endblock %}</main>
+
+  {% if user %}
+  <nav class="tabbar" aria-label="Main">
+    <a href="/admin" class="{{ 'active' if nav == 'sessions' }}">{{ icon("sessions") }}<span>Sessions</span>
+      <span class="badge" data-pending {{ 'hidden' if not pending_count }}>{{ pending_count }}</span></a>
+    <a href="/admin/sessions/new" class="{{ 'active' if nav == 'new' }}">{{ icon("plus") }}<span>New</span></a>
+  </nav>
+  {% endif %}
+
+  <div class="toasts" aria-live="polite">
+    {% if flash %}<div class="toast {{ flash.kind }}" data-autohide>{{ icon("check" if flash.kind == "ok" else "alert") }}<span>{{ flash.message }}</span></div>{% endif %}
+    {% if error %}<div class="toast error">{{ icon("alert") }}<span>{{ error }}</span></div>{% endif %}
+  </div>
+  <script src="/admin/static/admin.js"></script>
+</body>
+</html>

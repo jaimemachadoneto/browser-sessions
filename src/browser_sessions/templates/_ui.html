@@ -1,0 +1,82 @@
+{# Icons and illustrations, drawn inline: no external images, nothing to track. #}
+
+{% macro icon(name) -%}
+<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+{%- if name == "sessions" %}<path d="M12 3 2 8l10 5 10-5-10-5Z"/><path d="m2 13 10 5 10-5"/><path d="m2 17.5 10 5 10-5" opacity=".5"/>
+{%- elif name == "approvals" %}<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5h13l3.5 7v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6Z"/>
+{%- elif name == "check" %}<path d="m5 12.5 4.5 4.5L19 7.5"/>
+{%- elif name == "x" %}<path d="M18 6 6 18M6 6l12 12"/>
+{%- elif name == "plus" %}<path d="M12 5v14M5 12h14"/>
+{%- elif name == "monitor" %}<rect x="2" y="3" width="20" height="14" rx="2.5"/><path d="M8 21h8M12 17v4"/>
+{%- elif name == "refresh" %}<path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/>
+{%- elif name == "key" %}<circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.3-9.3M17 6l3 3M14 9l2 2"/>
+{%- elif name == "link" %}<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>
+{%- elif name == "trash" %}<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/>
+{%- elif name == "logout" %}<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>
+{%- elif name == "shield" %}<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/>
+{%- elif name == "clock" %}<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>
+{%- elif name == "mail" %}<rect x="2" y="4" width="20" height="16" rx="2.5"/><path d="m22 7-10 6L2 7"/>
+{%- elif name == "copy" %}<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+{%- elif name == "back" %}<path d="M19 12H5M12 19l-7-7 7-7"/>
+{%- elif name == "activity" %}<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
+{%- elif name == "send" %}<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>
+{%- elif name == "sliders" %}<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>
+{%- elif name == "globe" %}<circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20"/>
+{%- elif name == "clipboard" %}<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>
+{%- elif name == "alert" %}<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 17h.01"/>
+{%- elif name == "info" %}<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>
+{%- elif name == "lock" %}<rect x="3" y="11" width="18" height="11" rx="2.5"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+{%- endif -%}
+</svg>
+{%- endmacro %}
+
+{# Session type artwork: a rounded tile with the driver's motif. #}
+{% macro driver_art(driver, cls="art") -%}
+<svg class="{{ cls }}" viewBox="0 0 56 56" aria-hidden="true">
+  <defs>
+    <linearGradient id="g-{{ driver }}" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5b8cff"/><stop offset="1" stop-color="#7c3aed"/>
+    </linearGradient>
+  </defs>
+  <rect width="56" height="56" rx="16" fill="url(#g-{{ driver }})"/>
+  <rect x="11" y="17" width="34" height="23" rx="4" fill="#fff" opacity=".95"/>
+  <path d="m12 19 16 11 16-11" fill="none" stroke="#7c3aed" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="43" cy="16" r="6" fill="#ffcf5c" stroke="#fff" stroke-width="2"/>
+</svg>
+{%- endmacro %}
+
+{% macro illustration(kind) -%}
+{% if kind == "empty-sessions" %}
+<svg class="illustration" viewBox="0 0 220 170" aria-hidden="true">
+  <defs><linearGradient id="ie1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5b8cff"/><stop offset="1" stop-color="#a855f7"/></linearGradient></defs>
+  <ellipse cx="110" cy="152" rx="70" ry="9" fill="currentColor" opacity=".08"/>
+  <rect x="30" y="22" width="160" height="112" rx="16" fill="url(#ie1)" opacity=".16"/>
+  <rect x="40" y="32" width="140" height="94" rx="12" fill="var(--surface)" stroke="url(#ie1)" stroke-width="3"/>
+  <circle cx="56" cy="46" r="4" fill="#ff7b7b"/><circle cx="68" cy="46" r="4" fill="#ffcf5c"/><circle cx="80" cy="46" r="4" fill="#3ddc9b"/>
+  <rect x="54" y="62" width="74" height="9" rx="4.5" fill="url(#ie1)" opacity=".55"/>
+  <rect x="54" y="78" width="112" height="7" rx="3.5" fill="currentColor" opacity=".1"/>
+  <rect x="54" y="92" width="96" height="7" rx="3.5" fill="currentColor" opacity=".1"/>
+  <circle cx="170" cy="118" r="20" fill="url(#ie1)"/><path d="M170 109v18M161 118h18" stroke="#fff" stroke-width="4" stroke-linecap="round"/>
+  <path d="m28 30 4-8 4 8-8-4 8 0" fill="none" stroke="#ffcf5c" stroke-width="2.5" stroke-linecap="round"/>
+</svg>
+{% elif kind == "all-clear" %}
+<svg class="illustration" viewBox="0 0 220 170" aria-hidden="true">
+  <defs><linearGradient id="ie2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#22c58b"/><stop offset="1" stop-color="#5b8cff"/></linearGradient></defs>
+  <ellipse cx="110" cy="152" rx="64" ry="9" fill="currentColor" opacity=".08"/>
+  <circle cx="110" cy="80" r="56" fill="url(#ie2)" opacity=".15"/>
+  <circle cx="110" cy="80" r="40" fill="url(#ie2)"/>
+  <path d="m92 81 12 12 24-26" fill="none" stroke="#fff" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="42" cy="44" r="5" fill="#ffcf5c"/><circle cx="182" cy="56" r="4" fill="#a855f7"/>
+  <rect x="170" y="110" width="10" height="10" rx="2" fill="#ff7b7b" transform="rotate(20 175 115)"/>
+  <rect x="36" y="104" width="9" height="9" rx="2" fill="#5b8cff" transform="rotate(-15 40 108)"/>
+</svg>
+{% elif kind == "lock" %}
+<svg class="illustration" viewBox="0 0 140 140" aria-hidden="true">
+  <defs><linearGradient id="ie3" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5b8cff"/><stop offset="1" stop-color="#a855f7"/></linearGradient></defs>
+  <circle cx="70" cy="70" r="60" fill="url(#ie3)" opacity=".14"/>
+  <path d="M50 62V48a20 20 0 0 1 40 0v14" fill="none" stroke="url(#ie3)" stroke-width="9" stroke-linecap="round"/>
+  <rect x="36" y="60" width="68" height="52" rx="14" fill="url(#ie3)"/>
+  <circle cx="70" cy="82" r="7" fill="#fff"/><rect x="67" y="84" width="6" height="14" rx="3" fill="#fff"/>
+</svg>
+{% endif %}
+{%- endmacro %}

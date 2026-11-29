@@ -1,0 +1,30 @@
+# Local or single-host deployment. Put secrets in a .env file next to this one:
+#   BWS_SECRET_KEY=<48+ random chars>   (openssl rand -base64 48)
+#   BWS_ADMIN_PASSWORD=<16+ chars>       or the BWS_OIDC_* variables instead
+services:
+  browser-sessions:
+    image: ghcr.io/jaimemachadoneto/browser-sessions:latest
+    build: .
+    init: true
+    restart: unless-stopped
+    # Only this machine. To expose it, put an HTTPS reverse proxy in front and
+    # set BWS_PUBLIC_URL to its address.
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      BWS_PUBLIC_URL: ${BWS_PUBLIC_URL:-http://localhost:8080}
+      BWS_SECRET_KEY: ${BWS_SECRET_KEY:?set BWS_SECRET_KEY in .env}
+      BWS_ADMIN_PASSWORD: ${BWS_ADMIN_PASSWORD:-}
+      BWS_OIDC_ISSUER: ${BWS_OIDC_ISSUER:-}
+      BWS_OIDC_CLIENT_ID: ${BWS_OIDC_CLIENT_ID:-}
+      BWS_OIDC_CLIENT_SECRET: ${BWS_OIDC_CLIENT_SECRET:-}
+      BWS_ADMIN_EMAILS: ${BWS_ADMIN_EMAILS:-}
+      BWS_TIMEZONE: ${BWS_TIMEZONE:-Europe/Madrid}
+      BWS_LOCALE: ${BWS_LOCALE:-es-ES}
+    # Chromium needs more shared memory than Docker's 64 MB default.
+    shm_size: 1gb
+    volumes:
+      - data:/data
+
+volumes:
+  data:

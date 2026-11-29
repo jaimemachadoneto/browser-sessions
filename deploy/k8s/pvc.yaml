@@ -1,0 +1,11 @@
+# Holds the browser profiles, i.e. live session cookies. Treat backups of this
+# volume like secrets.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: browser-sessions-data
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 5Gi

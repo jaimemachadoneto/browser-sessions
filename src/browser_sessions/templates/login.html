@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% from "_ui.html" import icon, illustration %}
+{% block title %}Sign in · Browser sessions{% endblock %}
+{% block content %}
+<div class="auth">
+  <section class="card rise">
+    {{ illustration("lock") }}
+    <h1>{% if signed_out %}Signed out{% else %}Welcome back{% endif %}</h1>
+    <p class="muted" style="margin-top:6px">Manage the browser sessions your agents use.</p>
+    {% if oidc_retry or signed_out %}
+      <a class="btn primary block" style="margin-top:20px" href="/admin/login">{{ icon("shield") }} Sign in</a>
+    {% else %}
+    <form method="post" action="/admin/login">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="next" value="{{ next or '/admin' }}">
+      <label class="field"><span>Admin password</span>
+        <input type="password" name="password" autocomplete="current-password" required autofocus>
+      </label>
+      <button class="btn primary block">{{ icon("lock") }} Sign in</button>
+    </form>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

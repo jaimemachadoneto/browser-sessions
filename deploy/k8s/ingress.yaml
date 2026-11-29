@@ -1,0 +1,20 @@
+# LAN only. Add whatever your ingress controller uses to restrict source
+# addresses (an allowlist annotation, a Gateway policy, or an internal-only
+# ingress class). The admin UI has its own SSO, and each MCP path its own
+# token, but neither belongs on the internet.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: browser-sessions
+spec:
+  ingressClassName: CHANGE-ME
+  rules:
+    - host: bwsessions.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: {name: browser-sessions, port: {name: http}}
+  tls:
+    - hosts: [bwsessions.example.com]

@@ -1,0 +1,213 @@
+{% extends "base.html" %}
+{% from "_ui.html" import icon, driver_art %}
+{% from "_approvals.html" import approval_card, decided_rows %}
+{% block title %}{{ session.record.name }} · Browser sessions{% endblock %}
+{% block content %}
+{% set name = session.record.name %}
+{% set status = session.health.status %}
+<a class="crumb" href="/admin">{{ icon("back") }} Sessions</a>
+<div class="page-head rise">
+  <div style="display:flex;gap:14px;align-items:center">
+    {{ driver_art(session.record.driver) }}
+    <div>
+      <h1>{{ name }}</h1>
+      <div style="display:flex;gap:10px;align-items:center;margin-top:6px;flex-wrap:wrap">
+        <span class="status {{ status }}">{{ status_text[status] }}</span>
+        <span class="muted small">{{ session.driver.title }}{% if session.health.checked_at %} · checked <time data-ts="{{ session.health.checked_at }}" data-relative></time>{% endif %}</span>
+      </div>
+    </div>
+  </div>
+  <a class="btn primary" href="/admin/sessions/{{ name }}/view">{{ icon("monitor") }} Live view</a>
+</div>
+{% if session.health.error %}<div class="hint-strip rise" style="background:var(--bad-soft)">{{ icon("alert") }} {{ session.health.error }}</div>{% endif %}
+
+{% if pending %}
+<section id="approvals" class="stack" data-pending-session="{{ session.record.name }}" data-count="{{ pending | length }}" style="margin-bottom:16px">
+  <div class="hint-strip rise" style="background:var(--warn-soft)">{{ icon("approvals") }}
+    <span><strong>{{ pending | length }} request{{ 's' if pending | length != 1 }} waiting for your approval.</strong> Nothing is sent until you approve.</span></div>
+  {% for a in pending %}{{ approval_card(a, csrf, loop.index) }}{% endfor %}
+</section>
+{% else %}
+<span id="approvals" data-pending-session="{{ session.record.name }}" data-count="0" hidden></span>
+{% endif %}
+
+<div class="cols">
+  <div class="stack">
+    {% if acts %}
+    <section class="card rise" style="--i:1" id="sending">
+      <div class="card-head"><div class="title">{{ icon("shield") }}<h2>Sending</h2></div></div>
+      <form method="post" action="/admin/sessions/{{ name }}/approval" data-autosubmit>
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label class="switch">
+          <input type="checkbox" name="require_approval" {{ 'checked' if session.record.require_approval }}>
+          <span></span>
+          <span><span class="label">Sending needs my approval</span>
+          <span class="hint">Agents' replies{% if sends %} and new emails{% endif %} wait at the top of this page until you approve them. Off: they are sent straight away.</span></span>
+        </label>
+      </form>
+      {% if sends %}
+      <form method="post" action="/admin/sessions/{{ name }}/send-to" class="form-gap">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label class="field"><span>New emails may go to</span>
+          <textarea name="send_to" rows="3" spellcheck="false" placeholder="teacher@school.cat&#10;@school.cat">{{ session.record.send_to | join("\n") }}</textarea>
+          <small>One per line: an address, <code>@domain</code> for everyone there, or <code>*</code> for anyone. Empty: agents can't start new emails, only reply.</small>
+        </label>
+        <button class="btn ghost small form-save" aria-label="Save who new emails may go to">Save</button>
+      </form>
+      {% endif %}
+      {% if decided %}
+      <details class="original" style="margin-top:8px"><summary>Recent decisions ({{ decided | length }})</summary>
+        <div style="margin-top:8px">{{ decided_rows(decided) }}</div></details>
+      {% endif %}
+    </section>
+    {% endif %}
+
+    <section class="card rise" style="--i:2">
+      <div class="card-head"><div class="title">{{ icon("sliders") }}<h2>Tools agents can use</h2></div></div>
+      <form method="post" action="/admin/sessions/{{ name }}/tools" data-autosubmit>
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        {% for spec in session.driver.tools.values() %}
+        <label class="switch">
+          <input type="checkbox" name="tool:{{ spec.name }}" {{ 'checked' if spec.name not in session.record.disabled_tools }}>
+          <span></span>
+          <span><span class="label"><code>{{ spec.name }}</code>{% if spec.side_effect %}<span class="tag">acts</span>{% endif %}</span>
+          <span class="hint">{{ spec.description }}</span></span>
+        </label>
+        {% endfor %}
+        <noscript><button class="btn ghost small">Save</button></noscript>
+      </form>
+    </section>
+
+  </div>
+
+  <div class="stack">
+    <section class="card rise" style="--i:2">
+      <div class="card-head"><div class="title">{{ icon("activity") }}<h2>Resources</h2></div>
+        <span class="muted small">every 30 s</span></div>
+      <div class="metrics">
+        <div class="metric"><div class="value" data-mem="{{ name }}">{{ session.memory.current | human if session.memory.current else "…" }}</div><div class="name">Memory now</div></div>
+        <div class="metric"><div class="value" data-peak="{{ name }}">{{ session.memory.peak | human if session.memory.peak else "…" }}</div><div class="name">Peak, last hour</div></div>
+        <div class="metric"><div class="value" data-procs="{{ name }}">{{ session.memory.processes or "…" }}</div><div class="name">Processes</div></div>
+      </div>
+      {% set pts = sparkline(session.memory) %}
+      {% if pts %}
+      <svg class="spark" viewBox="0 0 300 64" preserveAspectRatio="none" role="img" aria-label="Memory over the last hour">
+        <polygon class="area" points="0,64 {{ pts }} 300,64"/><polyline class="line" points="{{ pts }}"/>
+      </svg>
+      {% else %}<p class="muted small">The chart fills in over the next minutes.</p>{% endif %}
+      <p class="muted small" style="margin-top:8px">Browser, its helper processes, virtual screen and VNC. Whole service: <span data-service-mem>{{ service_memory.current | human if service_memory.current else "…" }}</span>.</p>
+    </section>
+
+  <div class="stack">
+    <section class="card rise" style="--i:2">
+      <div class="card-head"><div class="title">{{ icon("link") }}<h2>Connection</h2></div></div>
+      <div class="stack">
+        <div>
+          <div class="label-caps">MCP address</div>
+          <div class="copyline"><code>{{ public_url }}/{{ name }}/mcp</code><button class="btn ghost small" data-copy aria-label="Copy">{{ icon("copy") }}</button></div>
+        </div>
+        <div id="tokens">
+          <div class="label-caps">Tokens</div>
+          <p class="muted small" style="margin-bottom:8px">Only shown once, when created. Agents send one as a bearer token.</p>
+          {% for t in tokens %}
+          <div class="token-row {{ 'off' if not t.active }}">
+            <span class="token-icon">{{ icon("key") }}</span>
+            <div class="token-main">
+              <div class="token-title"><strong>{{ t.label }}</strong>
+                {% if t.revoked_at %}<span class="status rejected">Revoked</span>
+                {% elif t.expired %}<span class="status failed">Expired</span>
+                {% else %}<span class="status logged_in">Active</span>{% endif %}
+              </div>
+              <div class="muted small">
+                {% if t.hint %}<code>{{ t.hint }}…</code> · {% endif %}created <time data-ts="{{ t.created_at }}" data-relative></time>
+                · {% if t.last_used_at %}used <time data-ts="{{ t.last_used_at }}" data-relative></time>{% else %}never used{% endif %}
+                {% if t.active %}· {% if t.expires_at %}expires <time data-ts="{{ t.expires_at }}" data-relative></time>{% else %}no expiry{% endif %}{% endif %}
+              </div>
+            </div>
+            {% if t.active %}
+            <form method="post" action="/admin/sessions/{{ name }}/tokens/{{ t.id }}/revoke" data-confirm="Revoke “{{ t.label }}”? Agents using it lose access at once.">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <button class="btn danger-ghost small">Revoke</button>
+            </form>
+            {% endif %}
+          </div>
+          {% endfor %}
+        </div>
+        <details class="original"{% if not tokens | selectattr("active") | list %} open{% endif %}>
+          <summary>{{ icon("plus") }} New token</summary>
+          <form method="post" action="/admin/sessions/{{ name }}/tokens" class="stack form-gap">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <label class="field"><span>Label</span>
+              <input name="label" maxlength="60" placeholder="Paperclip agent" required></label>
+            <label class="field"><span>Expires after</span>
+              <select name="ttl_days">{% for k, v in token_ttls.items() %}<option value="{{ k }}" {{ 'selected' if k == default_ttl }}>{{ v }}</option>{% endfor %}</select></label>
+            <label class="switch" style="padding:0">
+              <input type="checkbox" name="revoke_others"><span></span>
+              <span><span class="label">Revoke all other tokens</span><span class="hint">Replace them: agents using them lose access at once.</span></span>
+            </label>
+            <button class="btn primary small">{{ icon("key") }} Create token</button>
+          </form>
+        </details>
+      </div>
+    </section>
+
+    <section class="card rise" style="--i:3">
+      <div class="card-head"><div class="title">{{ icon("globe") }}<h2>Browser</h2></div></div>
+      <div class="stack">
+        <form method="post" action="/admin/sessions/{{ name }}/start-url">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <label class="field"><span>Start page</span>
+            <input type="url" name="start_url" value="{{ session.record.start_url }}" required inputmode="url">
+            <small>Opens on the next restart.</small>
+          </label>
+          <button class="btn ghost small form-save" aria-label="Save start page">Save</button>
+        </form>
+        <form method="post" action="/admin/sessions/{{ name }}/username">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <label class="field"><span>Username</span>
+            <input type="text" name="username" value="{{ session.record.username }}" autocomplete="off" maxlength="200">
+            <small>The service types it in the sign-in form when the form shows. It never types a password. Type the password yourself in the live view.</small>
+          </label>
+          <button class="btn ghost small form-save" aria-label="Save username">Save</button>
+        </form>
+        <div class="btn-row">
+          <form method="post" action="/admin/sessions/{{ name }}/check"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn ghost small">{{ icon("check") }} Check sign-in</button></form>
+          <form method="post" action="/admin/sessions/{{ name }}/restart"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn ghost small">{{ icon("refresh") }} Restart browser</button></form>
+        </div>
+      </div>
+    </section>
+
+    <section class="card danger-zone rise" style="--i:4">
+      <div class="card-head"><div class="title" style="color:var(--bad)">{{ icon("trash") }}<h2>Delete session</h2></div></div>
+      <p class="muted small" style="margin-bottom:12px">Stops the browser and deletes its profile with the site's cookies. Agents lose access at once.</p>
+      <form method="post" action="/admin/sessions/{{ name }}/delete" class="inline-form">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input name="confirm" autocomplete="off" autocapitalize="none" placeholder="Type {{ name }} to confirm" aria-label="Type the session name to confirm">
+        <button class="btn danger-ghost small">Delete</button>
+      </form>
+    </section>
+  </div>
+</div>
+
+<section class="card rise" style="margin-top:16px;grid-column:1 / -1;--i:5">
+  <div class="card-head"><div class="title">{{ icon("activity") }}<h2>Activity</h2></div></div>
+      {% if not audit %}<p class="muted">Nothing yet.</p>{% else %}
+      {% macro event(e) %}
+        <div class="event {{ 'error' if e.outcome.startswith('error') or e.outcome.startswith('failed') }}">
+          <span class="dot"></span>
+          <div>
+            <div class="line1"><strong>{{ e.action }}</strong><span class="muted small">{{ e.actor }} · <time data-ts="{{ e.ts }}" data-relative></time></span></div>
+            {% if e.detail %}<div class="detail clamp">{{ e.detail }}</div>{% endif %}
+            {% if e.outcome != "ok" %}<div class="detail clamp">{{ e.outcome }}</div>{% endif %}
+          </div>
+        </div>
+      {% endmacro %}
+      <div>{% for e in audit[:8] %}{{ event(e) }}{% endfor %}</div>
+      {% if audit | length > 8 %}
+      <details class="original"><summary>Show {{ audit | length - 8 }} more</summary>
+        <div>{% for e in audit[8:] %}{{ event(e) }}{% endfor %}</div>
+      </details>
+      {% endif %}
+      {% endif %}
+</section>
+{% endblock %}

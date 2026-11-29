@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% from "_ui.html" import icon, driver_art %}
+{% block title %}New session · Browser sessions{% endblock %}
+{% block content %}
+<a class="crumb" href="/admin">{{ icon("back") }} Sessions</a>
+<div class="page-head rise"><div><h1>New session</h1><p class="muted">A browser that stays signed in to one site, for one agent.</p></div></div>
+<form class="card stack rise" style="--i:1;max-width:720px" method="post" action="/admin/sessions/new">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label class="field"><span>Name</span>
+    <input name="name" value="{{ values.name or '' }}" pattern="[a-z0-9][a-z0-9\-]{1,39}" required autofocus autocapitalize="none" autocomplete="off" placeholder="school-mail">
+    <small>Lowercase letters, digits and dashes. It becomes the agent's address: <code>/&lt;name&gt;/mcp</code></small>
+  </label>
+  <div>
+    <span style="display:block;font-weight:600;margin-bottom:8px">What it connects to</span>
+    <div class="choices">
+      {% for key, driver in drivers.items() %}
+      <label class="choice">
+        <input type="radio" name="driver" value="{{ key }}" {% if values.driver == key or (not values.driver and loop.first) %}checked{% endif %}>
+        {{ driver_art(key) }}
+        <span><strong>{{ driver.title }}</strong><br><span class="muted small">{{ driver.description }}</span></span>
+      </label>
+      {% endfor %}
+    </div>
+  </div>
+  <label class="field"><span>First token expires after</span>
+    <select name="ttl_days">{% for k, v in token_ttls.items() %}<option value="{{ k }}" {{ 'selected' if k == (values.ttl_days or default_ttl) }}>{{ v }}</option>{% endfor %}</select>
+    <small>You can add more tokens, with their own expiry, on the session's page.</small>
+  </label>
+  <label class="field"><span>Start page <span class="muted small">(optional)</span></span>
+    <input name="start_url" value="{{ values.start_url or '' }}" placeholder="The site's default sign-in page" type="url" inputmode="url">
+    <small>Where the browser opens: a school portal or another sign-in page, for example.</small>
+  </label>
+  <div class="btn-row"><button class="btn primary">{{ icon("plus") }} Create session</button></div>
+</form>
+{% endblock %}

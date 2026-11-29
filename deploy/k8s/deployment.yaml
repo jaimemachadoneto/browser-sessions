@@ -1,0 +1,58 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: browser-sessions
+  labels: {app.kubernetes.io/name: browser-sessions}
+spec:
+  replicas: 1 # one Chromium per profile: never run two
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/name: browser-sessions}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: browser-sessions}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        # pwuser in the Playwright image is 1001. 1000 is `ubuntu`, whose home is
+        # on the read-only root: Chromium aborts at start without a writable home.
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: browser-sessions
+          image: ghcr.io/jaimemachadoneto/browser-sessions:latest # pin a version or digest
+          ports:
+            - {name: http, containerPort: 8080}
+          envFrom:
+            - configMapRef: {name: browser-sessions}
+            - secretRef: {name: browser-sessions}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: tmp, mountPath: /tmp}
+            - {name: home, mountPath: /home/pwuser}
+            - {name: shm, mountPath: /dev/shm}
+          resources:
+            requests: {cpu: 100m, memory: 512Mi}
+            limits: {memory: 2Gi}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 30
+            failureThreshold: 5
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: browser-sessions-data}
+        - name: tmp
+          emptyDir: {}
+        - name: home
+          emptyDir: {}
+        - name: shm # Chromium needs more than the 64 MB default
+          emptyDir: {medium: Memory, sizeLimit: 1Gi}

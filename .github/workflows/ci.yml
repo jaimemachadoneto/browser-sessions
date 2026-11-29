@@ -1,0 +1,70 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    # GitHub's runners: they are free for a public repository, and the home runners do not
+    # take a public one. The job container is the base image of the Dockerfile, so Chromium
+    # and its system libraries are there, at the version that pyproject.toml pins.
+    runs-on: ubuntu-latest
+    container:
+      image: mcr.microsoft.com/playwright/python:v1.61.0-noble
+    env:
+      # Use the Python of the image. uv must not download one from the GitHub release host.
+      UV_PYTHON_DOWNLOADS: never
+    steps:
+      - uses: actions/checkout@v5
+      # uv from PyPI: the GitHub release host times out under load. The system Python of
+      # Ubuntu refuses a plain pip install (PEP 668); this container is thrown away.
+      - run: python -m pip install --no-cache-dir --break-system-packages uv
+      - run: uv sync --frozen
+      - run: uvx ruff check .
+      - run: uvx ruff format --check .
+      # pyproject.toml points pyright at the devenv venv; CI's is .venv. Same
+      # pyright version as nixpkgs gives `lint`.
+      - run: uvx pyright@1.1.412 --pythonpath .venv/bin/python
+      # The driver tests need Chromium: fail rather than skip without it.
+      - run: uv run pytest -q
+        env:
+          BWS_REQUIRE_BROWSER: "1"
+
+  image:
+    needs: test
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=sha
+            type=raw,value=latest,enable={{is_default_branch}}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

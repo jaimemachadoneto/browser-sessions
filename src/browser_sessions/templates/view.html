@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% from "_ui.html" import icon %}
+{% block title %}Live view: {{ session.record.name }} · Browser sessions{% endblock %}
+{% block content %}
+<a class="crumb" href="/admin/sessions/{{ session.record.name }}">{{ icon("back") }} {{ session.record.name }}</a>
+<div class="page-head rise">
+  <div>
+    <h1>Live view</h1>
+    <p class="muted">The session's real browser. Sign in here and tick "stay signed in".</p>
+  </div>
+  <form method="post" action="/admin/sessions/{{ session.record.name }}/check">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="btn primary">{{ icon("check") }} I'm done, check sign-in</button>
+  </form>
+</div>
+
+<div class="hint-strip rise" style="--i:1">{{ icon("clipboard") }}
+  <span><kbd>Ctrl</kbd>+<kbd>V</kbd> in the view types your clipboard at the cursor, the address bar included. On a phone, use the box below.</span>
+</div>
+<div class="viewer-bar rise" style="--i:1">
+  <form class="typebox" method="post" action="/admin/sessions/{{ session.record.name }}/type" data-async data-done="Typed." data-type>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="password" name="text" maxlength="2000" autocomplete="off" placeholder="Paste here, tap a field in the browser, then Type" aria-label="Text to type into the browser">
+    <button class="btn ghost">{{ icon("send") }} Type</button>
+  </form>
+</div>
+{% if novnc %}
+{# noVNC prepends "/" to path: a leading slash here makes the socket URL
+   //admin/..., which the /admin-scoped sign-in cookie doesn't cover. #}
+<div class="viewer rise" style="--i:2">
+  <iframe class="vnc" src="/admin/novnc/vnc.html?path=admin/sessions/{{ session.record.name }}/vnc&amp;autoconnect=true&amp;reconnect=true&amp;resize=scale&amp;show_dot=true" title="Browser for {{ session.record.name }}"></iframe>
+</div>
+{% else %}
+<section class="card">{{ icon("alert") }} noVNC is not installed (BWS_NOVNC_DIR is not set), so the live view is unavailable.</section>
+{% endif %}
+<p class="muted small" style="margin-top:12px">An agent using the session at the same time can move the page under you. Don't close the browser window.</p>
+{% endblock %}

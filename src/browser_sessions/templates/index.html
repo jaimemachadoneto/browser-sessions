@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% from "_ui.html" import icon, driver_art, illustration %}
+{% block content %}
+<div class="page-head rise">
+  <div>
+    <h1>Sessions</h1>
+    <p class="muted">Logged-in browsers your agents reach through MCP.</p>
+  </div>
+  <a class="btn primary" href="/admin/sessions/new">{{ icon("plus") }} New session</a>
+</div>
+
+{% if pending_count %}
+<section class="card attention rise" style="--i:1;margin-bottom:16px">
+  <div class="card-head" style="margin-bottom:8px"><div class="title">{{ icon("approvals") }}<h2>Waiting for your approval</h2></div>
+    <span class="badge">{{ pending_count }}</span></div>
+  {% for name, count in pending_by_session.items() %}
+  <a class="pending-row" href="/admin/sessions/{{ name }}#approvals">
+    <strong>{{ name }}</strong><span class="muted small">{{ count }} request{{ 's' if count != 1 }} to review</span>
+    <span class="btn ghost small">Review</span>
+  </a>
+  {% endfor %}
+</section>
+{% endif %}
+
+{% if not rows %}
+<section class="card empty rise">
+  {{ illustration("empty-sessions") }}
+  <h2>No sessions yet</h2>
+  <p class="muted">Create one, sign in to the site in its live view, then give the agent its MCP address and token.</p>
+  <a class="btn primary" href="/admin/sessions/new">{{ icon("plus") }} Create your first session</a>
+</section>
+{% else %}
+<div class="grid">
+  {% for record, session in rows %}
+  {% set status = session.health.status if session else 'down' %}
+  <article class="card session-card rise" style="--i: {{ loop.index }}">
+    <div class="session-top">
+      {{ driver_art(record.driver) }}
+      <div style="flex:1;min-width:0">
+        <a class="name" href="/admin/sessions/{{ record.name }}">{{ record.name }}</a>
+        <div class="muted small">{{ drivers[record.driver].title if record.driver in drivers else record.driver }}</div>
+      </div>
+      <span class="status {{ status }}">{{ status_text[status] }}</span>
+    </div>
+    <div class="session-meta">
+      <span>{{ icon("clock") }} {% if session and session.health.last_used_at %}Used <time data-ts="{{ session.health.last_used_at }}" data-relative></time>{% else %}Not used yet{% endif %}</span>
+      {% if session %}<span>{{ icon("activity") }} <span data-mem="{{ record.name }}">{{ session.memory.current | human if session.memory.current else "…" }}</span></span>{% endif %}
+      {% if record.name in acting %}<span>{{ icon("shield") }} {{ "Approval on" if record.require_approval else "Sends directly" }}</span>{% endif %}
+      {% if pending_by_session.get(record.name) %}<a href="/admin/sessions/{{ record.name }}#approvals" style="color:var(--warn);display:inline-flex;gap:6px;align-items:center">{{ icon("approvals") }} {{ pending_by_session[record.name] }} waiting</a>{% endif %}
+    </div>
+    <div class="btn-row">
+      <a class="btn ghost small" href="/admin/sessions/{{ record.name }}/view">{{ icon("monitor") }} Live view</a>
+      <a class="btn ghost small" href="/admin/sessions/{{ record.name }}">{{ icon("sliders") }} Manage</a>
+    </div>
+  </article>
+  {% endfor %}
+</div>
+{% endif %}
+{% endblock %}

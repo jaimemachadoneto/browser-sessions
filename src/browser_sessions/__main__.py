@@ -3,7 +3,7 @@ import os
 
 import uvicorn
 
-from .app import App
+from .app import App, RedactLinkTokens
 from .config import Settings
 
 
@@ -12,6 +12,7 @@ def main() -> None:
         level=os.environ.get("BWS_LOG_LEVEL", "INFO").upper(),
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+    logging.getLogger("uvicorn.access").addFilter(RedactLinkTokens())
     settings = Settings.from_env()
     uvicorn.run(
         App(settings),

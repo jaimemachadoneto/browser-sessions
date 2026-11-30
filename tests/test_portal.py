@@ -14,9 +14,11 @@ import pytest
 from playwright.async_api import Browser, Page
 
 from browser_sessions.drivers import LoginRequired, LoginState, ToolError
-from browser_sessions.drivers.base import UNTRUSTED_NOTE
-from browser_sessions.drivers.educamos import EducamosDriver
+from browser_sessions.drivers.base import UNTRUSTED_NOTE, FileDownload
+from browser_sessions.drivers.educamos import EducamosDriver, portal
 from tests.fake_educamos import (
+    HOME,
+    PARENT,
     SCHOOL,
     SSO,
     STUDENT,
@@ -81,7 +83,9 @@ async def page(browser: Browser, site: FakeEducamos) -> AsyncIterator[Page]:
 
 
 async def call(page: Page, tool: str, **args: Any) -> str:
-    return await EducamosDriver().call(page, tool, args)
+    text = await EducamosDriver().call(page, tool, args)
+    assert isinstance(text, str)
+    return text
 
 
 async def test_signed_in(page: Page) -> None:
@@ -167,7 +171,65 @@ async def test_read_notice_names_its_attachment(page: Page) -> None:
 
 
 async def test_read_notice_without_an_attachment(page: Page) -> None:
-    assert "Attachment" not in await call(page, "read_notice", id=FESTIVAL)
+    text = await call(page, "read_notice", id=FESTIVAL)
+    assert "Attachment" not in text and "file_link" not in text
+
+
+async def test_read_notice_tells_how_to_get_the_attachment(page: Page) -> None:
+    text = await call(page, "read_notice", id=MENU)
+    assert f'file_link(kind="notice", id="{MENU}")' in text.split("PAGE CONTENT>>>", 1)[1]
+
+
+async def file_link(page: Page, kind: str, id: str) -> FileDownload:
+    result = await EducamosDriver().call(page, "file_link", {"kind": kind, "id": id})
+    assert isinstance(result, FileDownload)
+    return result
+
+
+async def test_file_link_of_a_notice_attachment(page: Page) -> None:
+    file = await file_link(page, "notice", MENU)
+    assert file.name == "Menú desembre 2026.pdf"
+    assert file.data.startswith(b"%PDF")
+
+
+async def test_file_link_of_a_circular(page: Page, site: FakeEducamos) -> None:
+    file = await file_link(page, "circular", AFA)
+    assert file.name == "Assemblea AFA 2026-27.pdf"
+    assert file.data == site.circulars[0].pdf
+
+
+async def test_file_link_of_a_notice_without_an_attachment(page: Page) -> None:
+    with pytest.raises(ToolError, match="no attachment"):
+        await file_link(page, "notice", FESTIVAL)
+
+
+async def test_file_link_of_an_unknown_notice(page: Page) -> None:
+    with pytest.raises(ToolError, match="no notice has that id"):
+        await file_link(page, "notice", "aaaa0009-0000-0000-0000-000000000009")
+
+
+async def test_file_link_refuses_a_file_over_the_limit(
+    page: Page, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(portal, "MAX_FILE", 10)
+    with pytest.raises(ToolError, match="too big"):
+        await file_link(page, "circular", AFA)
+
+
+async def test_a_home_page_without_the_child_is_an_error(page: Page, site: FakeEducamos) -> None:
+    site.home = HOME.replace(STUDENT, PARENT)  # only the parent's widgets
+    with pytest.raises(ToolError, match="Could not find the student"):
+        await call(page, "list_notices")
+
+
+async def test_file_link_of_an_unknown_circular(page: Page) -> None:
+    with pytest.raises(ToolError, match="list_circulars"):
+        await file_link(page, "circular", "bbbb0009-0000-0000-0000-000000000009")
+
+
+async def test_file_link_refuses_an_id_that_is_not_a_guid(page: Page) -> None:
+    with pytest.raises(ToolError, match="Invalid id"):
+        await file_link(page, "notice", "../Home")
 
 
 async def test_read_notice_of_an_unknown_id(page: Page) -> None:
@@ -289,7 +351,7 @@ async def test_list_authorizations(page: Page) -> None:
 def test_the_driver_has_the_tools_of_both_parts() -> None:
     assert set(EducamosDriver.tools) == {
         "educamos_overview", "list_notices", "read_notice", "list_circulars", "read_circular",
-        "list_receipts", "get_timetable", "list_incidents", "list_authorizations",
+        "list_receipts", "get_timetable", "list_incidents", "list_authorizations", "file_link",
         "mailbox_status", "list_messages", "search_messages", "read_message",
         "reply_to_message", "send_message",
     }  # fmt: skip

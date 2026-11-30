@@ -35,6 +35,7 @@ EXPECTED_TOOLS = {
     "read_notice",
     "list_circulars",
     "read_circular",
+    "file_link",
     "list_receipts",
     "get_timetable",
     "list_incidents",
@@ -132,7 +133,9 @@ async def run(args: argparse.Namespace) -> int:
             await ask(f"\n  Sign in at {admin_view}, then press Enter to check again… ")
 
         ok, text = await call(session, "educamos_overview")
-        report.record("overview", ok and "Unread mail:" in text)
+        # The overview gives a result when a section fails. Count that case as a failure here.
+        failed = re.search(r"^unavailable: ", text, re.M)
+        report.record("overview", ok and "Unread mail:" in text and not failed)
         show(text)
 
         ok, text = await call(session, "list_messages", folder="inbox", limit=10)

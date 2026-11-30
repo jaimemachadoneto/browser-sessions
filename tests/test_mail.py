@@ -83,7 +83,9 @@ async def page(browser: Browser, outlook: FakeOutlook) -> AsyncIterator[Page]:
 
 
 async def call(page: Page, tool: str, **args: Any) -> str:
-    return await EducamosDriver().call(page, tool, args)
+    text = await EducamosDriver().call(page, tool, args)
+    assert isinstance(text, str)
+    return text
 
 
 def ids(text: str) -> list[str]:
@@ -154,6 +156,7 @@ async def test_an_expired_token_is_renewed(page: Page, outlook: FakeOutlook) -> 
     await driver.call(page, "list_messages", {"days": 0})
     outlook.expire()
     text = await driver.call(page, "list_messages", {"days": 0})
+    assert isinstance(text, str)
     assert ids(text) == ["conv-sortida", "conv-1", "conv-2", "conv-3"]
 
 

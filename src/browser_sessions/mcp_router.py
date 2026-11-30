@@ -21,7 +21,9 @@ from mcp.server.transport_security import TransportSecuritySettings
 from starlette.types import Receive, Scope, Send
 
 from .config import Settings
+from .downloads import TTL_S, Downloads
 from .drivers import ToolError, ToolSpec
+from .drivers.base import FileDownload, untrusted
 from .sessions import Session, SessionManager
 
 log = logging.getLogger(__name__)
@@ -64,6 +66,8 @@ def _summarize(args: dict[str, Any]) -> str:
 class McpRouter:
     def __init__(self, settings: Settings, sessions: SessionManager) -> None:
         self.sessions = sessions
+        self.settings = settings
+        self.downloads = Downloads()
         self.server: Server[Any, Any] = Server("browser-sessions")
         self.server.list_tools()(self._list_tools)
         # Validation happens per session in run_tool: the server's tool cache is
@@ -128,7 +132,8 @@ class McpRouter:
                     f"{STATUS_TOOL.name}(request_id={approval.id})."
                 )
             else:
-                result = await session.run_tool(name, arguments)
+                output = await session.run_tool(name, arguments)
+                result = self._link(session, output) if isinstance(output, FileDownload) else output
         except ToolError as e:
             store.audit(
                 session.record.name, self._actor(), name, _summarize(arguments), f"error: {e}"
@@ -140,6 +145,16 @@ class McpRouter:
             raise ToolError("The tool failed unexpectedly. The admin can check the logs.") from e
         store.audit(session.record.name, self._actor(), name, _summarize(arguments), outcome)
         return [types.TextContent(type="text", text=result)]
+
+    def _link(self, session: Session, file: FileDownload) -> str:
+        token = self.downloads.put(session.record.name, file)
+        url = f"{self.settings.public_url}/{session.record.name}/files/{token}"
+        name = " ".join(file.name.split())[:200]
+        return (
+            f"Here is a download link for the file ({len(file.data)} bytes). The link works one "
+            f"time, for {TTL_S // 60} minutes. Download the file with a plain GET request, then "
+            f"read it yourself.\n{url}\n" + untrusted(f"File name: {name}")
+        )
 
     def _approval_status(self, session: Session, args: dict[str, Any]) -> str:
         request_id = args.get("request_id")

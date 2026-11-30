@@ -14,6 +14,7 @@ and to the site's terms.
 ```
  https://bwsessions.example.com
    ├─ /<name>/mcp   MCP (streamable HTTP), bearer token per session   ← agents
+   ├─ /<name>/files/<token>   one-time download links from file_link ← agents
    ├─ /admin/...    admin UI: OIDC sign-in + allowed emails           ← you
    └─ /healthz
  ┌─ one container ─────────────────────────────────────────────────────────┐
@@ -32,6 +33,7 @@ and to the site's terms.
 | One agent using another's session | Each session has its own token, checked on every request to `/<name>/mcp`. An unknown session and a wrong token get the same answer. |
 | Prompt injection through page content (e.g. an email) | Drivers expose a fixed, small set of tools, and all the Educamos tools only read. The mail tools reply only to the sender of a message. They send new emails only to addresses on the session's **may send to** list. Only you edit this list. It is empty by default, so no new emails go out. The tools cannot forward, reply to all, attach, delete or open links. The tools return page text inside markers that say it is untrusted. Tools that act wait for your approval in the admin UI (on by default, per session) and can be switched off entirely. |
 | The admin UI | OIDC (authorization code + PKCE) with an allowlist of emails, or a password if you have no identity provider; with neither, the admin UI isn't served at all. Signed session cookies, CSRF tokens and an Origin check on every change, strict CSP. The live view is proxied through the app after the same check. |
+| Files that agents download | `file_link` gives a link and not the file content. A file can be too big for a tool result. The link has a random token and needs no bearer token. It works one time, for 10 minutes, and only on the path of its own session. A session keeps 5 links at most: a new link removes the oldest link of that session. The files stay in memory, so a restart removes them. The access log does not show the tokens. The service sends a file as bytes, with a sandbox policy, unless it is a PDF, an image or plain text, so a browser does not run it on this site. The tool downloads only from the file addresses of the site. It does not use a link that the sender of a notice wrote. |
 | Tokens at rest | Stored as SHA-256 hashes, shown once on creation or rotation. |
 | Looking automated | A real (non-headless) Chromium, your timezone and locale, health checks at random times within a window, and short random pauses between UI actions. Nothing tries to disguise automation beyond that. |
 
@@ -84,7 +86,7 @@ adds a check on the agent's side, before the request is even queued.
 
 | Driver | Tools |
 |---|---|
-| `educamos` | Overview: `educamos_overview(days)`. Portal: `list_notices(month)`, `read_notice(id)`, `list_circulars()`, `read_circular(id)`, `list_receipts(school_year, pending_only)`, `get_timetable(date)`, `list_incidents(term)`, `list_authorizations()`. Mail: `mailbox_status`, `list_messages(folder, inbox_tab, days, limit, offset)`, `search_messages(query, days, limit, offset)`, `read_message(id)`, `reply_to_message(id, body)`, `send_message(to, subject, body)`. And `approval_status(request_id)`. |
+| `educamos` | Overview: `educamos_overview(days)`. Portal: `list_notices(month)`, `read_notice(id)`, `list_circulars()`, `read_circular(id)`, `file_link(kind, id)`, `list_receipts(school_year, pending_only)`, `get_timetable(date)`, `list_incidents(term)`, `list_authorizations()`. Mail: `mailbox_status`, `list_messages(folder, inbox_tab, days, limit, offset)`, `search_messages(query, days, limit, offset)`, `read_message(id)`, `reply_to_message(id, body)`, `send_message(to, subject, body)`. And `approval_status(request_id)`. |
 
 A session that has the old driver name `outlook` becomes `educamos`. It keeps its
 URL, tokens and switches. The tools that the old driver did not have are off for

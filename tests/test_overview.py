@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from typing import Any
 
 import pytest
 from playwright.async_api import Browser, Page
@@ -102,8 +103,14 @@ async def page(browser: Browser, site: FakeEducamos, outlook: FakeOutlook) -> As
     await context.close()
 
 
+async def overview(page: Page, args: dict[str, Any]) -> str:
+    text = await EducamosDriver().call(page, "educamos_overview", args)
+    assert isinstance(text, str)
+    return text
+
+
 async def test_overview_of_the_last_7_days(page: Page) -> None:
-    text = await EducamosDriver().call(page, "educamos_overview", {})
+    text = await overview(page, {})
     assert UNTRUSTED_NOTE in text
     inside = text.split("<<<PAGE CONTENT\n", 1)[1]
     sections = {s.split(":\n", 1)[0]: s for s in inside.split("\n\n")}
@@ -124,7 +131,7 @@ async def test_overview_of_the_last_7_days(page: Page) -> None:
 
 
 async def test_overview_of_more_days(page: Page) -> None:
-    text = await EducamosDriver().call(page, "educamos_overview", {"days": 30})
+    text = await overview(page, {"days": 30})
     assert OLD_NOTICE in text and "Educació Física" in text and "conv-old-unread" in text
 
 
@@ -132,7 +139,7 @@ async def test_a_section_that_fails_does_not_hide_the_others(
     page: Page, site: FakeEducamos
 ) -> None:
     site.broken.add("/GestionEconomica/MisRecibos/ObtenerDatosMisRecibos")
-    text = await EducamosDriver().call(page, "educamos_overview", {})
+    text = await overview(page, {})
     assert "Receipts to pay:\nunavailable: Educamos answered 500" in text
     assert f"id={NEW_NOTICE}" in text
     assert "id=conv-new-unread" in text
@@ -140,7 +147,7 @@ async def test_a_section_that_fails_does_not_hide_the_others(
 
 async def test_without_a_mailbox_sign_in(page: Page, outlook: FakeOutlook) -> None:
     outlook.signed_in = False
-    text = await EducamosDriver().call(page, "educamos_overview", {})
+    text = await overview(page, {})
     assert "Unread mail:\nunavailable: a sign-in is needed" in text
     assert f"id={NEW_NOTICE}" in text
 
@@ -152,21 +159,21 @@ async def test_a_section_with_an_unexpected_error(
         raise RuntimeError("a shape nobody expected")
 
     monkeypatch.setattr(EducamosDriver, "circulars", broken)
-    text = await EducamosDriver().call(page, "educamos_overview", {})
+    text = await overview(page, {})
     assert "Circulars:\nunavailable: it failed unexpectedly" in text
     assert f"id={NEW_NOTICE}" in text and "id=conv-new-unread" in text
 
 
 async def test_the_next_school_day_skips_a_holiday(page: Page, site: FakeEducamos) -> None:
     site.holidays = ["2026-11-30"]
-    text = await EducamosDriver().call(page, "educamos_overview", {})
+    text = await overview(page, {})
     assert "2026-12-01 (Tue)" in text and "Matemàtiques" in text
     assert "Anglès" not in text
 
 
 async def test_no_lessons_in_the_next_two_weeks(page: Page, site: FakeEducamos) -> None:
     site.lessons = []
-    text = await EducamosDriver().call(page, "educamos_overview", {})
+    text = await overview(page, {})
     assert "Next school day:\nno lessons in the next two weeks" in text
 
 
@@ -174,7 +181,7 @@ async def test_nothing_new(page: Page, site: FakeEducamos, outlook: FakeOutlook)
     site.notices, site.circulars, site.incidents, site.authorizations = [], [], [], {}
     site.receipts, site.balance = [], ""
     outlook.conversations = []
-    text = await EducamosDriver().call(page, "educamos_overview", {})
+    text = await overview(page, {})
     for section in ("Notices", "Circulars", "Authorizations waiting for an answer",
                     "Incidents", "Receipts to pay", "Unread mail"):  # fmt: skip
         assert f"{section}:\n(nothing new)" in text
@@ -186,6 +193,6 @@ async def test_new_incidents_come_with_the_totals_of_the_year(
     site.incidents.append(
         (TERM_1, ["fecha", "10:00", "Música", "1r EP B", "Comportament Positiu", "", "", ""])
     )
-    text = await EducamosDriver().call(page, "educamos_overview", {})
+    text = await overview(page, {})
     assert "Year so far: Total comportament positiu: 1; Total comportament negatiu: 1" in text
     assert "| fecha" not in text and "- fecha" not in text  # a row without a date is left out

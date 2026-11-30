@@ -1,6 +1,7 @@
 """The ASGI app. Only three kinds of path exist:
 
     /<session>/mcp   agents, bearer token per session
+    /<session>/files/<token>   one-time download links that file tools give
     /admin/...       the admin UI, signed-in admins only (absent if no sign-in is configured)
     /healthz         liveness probe
 
@@ -12,8 +13,10 @@ from __future__ import annotations
 import contextlib
 import logging
 import re
+from pathlib import PurePosixPath
+from urllib.parse import quote
 
-from starlette.responses import PlainTextResponse, RedirectResponse
+from starlette.responses import PlainTextResponse, RedirectResponse, Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from .admin import create_admin_app
@@ -25,6 +28,24 @@ from .store import Store
 log = logging.getLogger(__name__)
 
 MCP_PATH = re.compile(r"^/([a-z0-9][a-z0-9-]{1,39})/mcp/?$")
+FILE_PATH = re.compile(r"^/([a-z0-9][a-z0-9-]{1,39})/files/([A-Za-z0-9_-]{40,64})$")
+# The sender of a notice chooses the name and the content of a file. Only these types keep
+# their own type: a browser does not run them on this site. All other files are bytes.
+BYTES = "application/octet-stream"
+SAFE_TYPES = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg",
+              ".jpeg": "image/jpeg", ".gif": "image/gif", ".txt": "text/plain"}  # fmt: skip
+TOKEN_IN_PATH = re.compile(r"(/files/)[A-Za-z0-9_-]{40,64}")
+
+
+class RedactLinkTokens(logging.Filter):
+    """Remove the tokens of download links from the access log: a token is a key."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(
+                TOKEN_IN_PATH.sub(r"\1[token]", a) if isinstance(a, str) else a for a in record.args
+            )
+        return True
 
 
 class App:
@@ -46,6 +67,9 @@ class App:
         if scope["type"] == "http" and (m := MCP_PATH.match(path)):
             await self.router.handle(m[1], scope, receive, send)
             return
+        if scope["type"] == "http" and (m := FILE_PATH.match(path)):
+            await self._file(m[1], m[2], scope, receive, send)
+            return
         if self.admin is not None and (path == "/admin" or path.startswith("/admin/")):
             await self.admin(scope, receive, send)
             return
@@ -58,6 +82,27 @@ class App:
             await RedirectResponse("/admin", 303)(scope, receive, send)
         else:
             await PlainTextResponse("Not found", 404)(scope, receive, send)
+
+    async def _file(
+        self, session: str, token: str, scope: Scope, receive: Receive, send: Send
+    ) -> None:
+        # Only a GET request uses the link. A request with a different method must not use it.
+        file = self.router.downloads.take(session, token) if scope["method"] == "GET" else None
+        if file is None:
+            await PlainTextResponse("Not found", 404)(scope, receive, send)
+            return
+        log.info("%s: a download link was used (%d bytes)", session, len(file.data))
+        response = Response(
+            file.data,
+            media_type=SAFE_TYPES.get(PurePosixPath(file.name).suffix.lower(), BYTES),
+            headers={
+                "content-disposition": f"attachment; filename*=UTF-8''{quote(file.name, safe='')}",
+                "cache-control": "no-store",
+                "x-content-type-options": "nosniff",
+                "content-security-policy": "sandbox; default-src 'none'",
+            },
+        )
+        await response(scope, receive, send)
 
     async def _lifespan(self, receive: Receive, send: Send) -> None:
         await receive()  # lifespan.startup

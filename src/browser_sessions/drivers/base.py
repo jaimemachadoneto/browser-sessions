@@ -23,6 +23,15 @@ class LoginState(StrEnum):
     UNKNOWN = "unknown"
 
 
+@dataclass(frozen=True)
+class FileDownload:
+    """A file that a tool got from the site. The agent gets a one-time link to the file
+    and not its content. A file can be too big for a tool result."""
+
+    data: bytes
+    name: str
+
+
 class ToolError(Exception):
     """A failure the agent should see as-is (it ends up in the tool result)."""
 
@@ -35,8 +44,8 @@ class LoginRequired(ToolError):
         )
 
 
-# (self, page, args) -> text. Typed loosely: each driver narrows `self` to its own class.
-Handler = Callable[..., Awaitable[str]]
+# (self, page, args) -> text, or a file. Typed loosely: each driver narrows `self` to its own class.
+Handler = Callable[..., Awaitable["str | FileDownload"]]
 H = TypeVar("H", bound=Handler)
 
 
@@ -127,6 +136,6 @@ class Driver:
         """A human-sized gap between UI actions."""
         await asyncio.sleep(random.uniform(low, high))  # noqa: S311 - not crypto
 
-    async def call(self, page: Page, tool_name: str, args: dict[str, Any]) -> str:
+    async def call(self, page: Page, tool_name: str, args: dict[str, Any]) -> str | FileDownload:
         spec = self.tools[tool_name]
         return await spec.handler(self, page, args)

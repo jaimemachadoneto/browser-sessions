@@ -23,6 +23,7 @@ from . import resources
 from .config import Settings
 from .display import HEIGHT, WIDTH, VirtualDisplay, display_env
 from .drivers import DRIVERS, Driver, LoginState, ToolError
+from .drivers.base import FileDownload
 from .resources import MemoryStats
 from .store import Approval, SessionRecord, Store
 
@@ -165,7 +166,7 @@ class Session(Protocol):
     async def start(self) -> None: ...
     async def stop(self) -> None: ...
     async def check(self) -> Health: ...
-    async def run_tool(self, name: str, args: dict[str, Any]) -> str: ...
+    async def run_tool(self, name: str, args: dict[str, Any]) -> str | FileDownload: ...
     async def describe(self, name: str, args: dict[str, Any]) -> str: ...
     async def type_text(self, text: str) -> None: ...
     def sample(self) -> None: ...
@@ -369,7 +370,7 @@ class BrowserSession:
             except TimeoutError as e:
                 raise ToolError("The browser took too long. Try again later.") from e
 
-    async def run_tool(self, name: str, args: dict[str, Any]) -> str:
+    async def run_tool(self, name: str, args: dict[str, Any]) -> str | FileDownload:
         validate_tool_call(self.driver, self.record, name, args)
         async with self._lock:
             page = await self._ensure_running()
@@ -557,6 +558,8 @@ class SessionManager:
             # The browser may have moved on (or restarted) since the request came in.
             session.driver.remember(approval.tool, approval.args, approval.place)
             result = await session.run_tool(approval.tool, approval.args)
+            if not isinstance(result, str):
+                raise ToolError("A tool that waits for approval cannot give a file.")
         except Exception as e:  # noqa: BLE001 - recorded on the approval for both sides
             message = str(e) if isinstance(e, ToolError) else "Sending failed unexpectedly."
             log.warning(

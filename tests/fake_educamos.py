@@ -28,8 +28,10 @@ HOME = f"""<!doctype html><html><head><title>Educamos - Home</title></head><body
 <nav aria-label="menú superior"><a href="/">home</a></nav>
 <img data-url="/Imagen/CargarImagen?propietarioImagen={PARENT}&amp;tipo=1" alt="imagen usuario">
 <input type="hidden" id="hdnCalendarioUsuarioActual" value="{SCHOOL_YEAR}">
-<a href="#" data-tipoenlace="enlacepost" data-url="/Comunicacion/Avisos/AvisosVistaMensual"
-   data-parametros="[{{&quot;id&quot;:&quot;personaId&quot;,&quot;value&quot;:&quot;{STUDENT}&quot;}}]">Avisos</a>
+<div data-parametros="{{&quot;NumeroElementos&quot;:3,
+  &quot;PersonaId&quot;:&quot;{PARENT}&quot;,&quot;RolBaseId&quot;:null}}"></div>
+<div data-parametros="{{&quot;NumeroElementos&quot;:3,
+  &quot;PersonaId&quot;:&quot;{STUDENT}&quot;,&quot;RolBaseId&quot;:null}}"></div>
 <p>Marta</p></body></html>"""
 
 TERMS = {
@@ -126,6 +128,7 @@ def make_pdf(text: str) -> bytes:
 @dataclass
 class FakeEducamos:
     signed_in: bool = True
+    home: str = HOME
     notices: list[Notice] = field(default_factory=list)
     circulars: list[Circular] = field(default_factory=list)
     receipts: list[dict[str, Any]] = field(default_factory=list)
@@ -182,7 +185,7 @@ class FakeEducamos:
                             headers=headers[0] if headers else None)  # fmt: skip
 
     def _home(self, body: Any, query: Query) -> Answer:
-        return 200, "text/html; charset=utf-8", HOME
+        return 200, "text/html; charset=utf-8", self.home
 
     def _gtm(self, body: Any, query: Query) -> Answer:
         return 200, "application/json", json.dumps({"etapa": "EP"})
@@ -234,8 +237,8 @@ class FakeEducamos:
 
     def _circular_file(self, body: Any, query: Query) -> Answer:
         circular = next((c for c in self.circulars if [c.id] == query.get("circularId")), None)
-        if circular is None:
-            return 404, "text/html; charset=utf-8", "<h1>Error</h1>"
+        if circular is None:  # the real site answers 400, not 404, for an unknown circular
+            return 400, "text/html; charset=utf-8", "<h1>Error</h1>"
         disposition = f"attachment; filename*=UTF-8''{quote(circular.file_name)}"
         return 200, "application/octet-stream", circular.pdf, {"content-disposition": disposition}
 

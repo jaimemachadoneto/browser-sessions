@@ -14,7 +14,7 @@ from browser_sessions import drivers as drivers_pkg
 from browser_sessions.app import App
 from browser_sessions.config import Settings
 from browser_sessions.display import display_env
-from browser_sessions.drivers.base import Driver, LoginState, ToolError, tool
+from browser_sessions.drivers.base import Driver, FileDownload, LoginState, ToolError, tool
 from browser_sessions.resources import MemoryStats
 from browser_sessions.sessions import Health, SessionManager, Status, validate_tool_call
 from browser_sessions.store import SessionRecord, Store
@@ -106,7 +106,7 @@ class FakeSession:
     def sample(self) -> None:
         self.memory.record(100 << 20, 3)
 
-    async def run_tool(self, name: str, args: dict[str, Any]) -> str:
+    async def run_tool(self, name: str, args: dict[str, Any]) -> str | FileDownload:
         validate_tool_call(self.driver, self.record, name, args)
         return await self.driver.call(None, name, args)  # type: ignore[arg-type]
 

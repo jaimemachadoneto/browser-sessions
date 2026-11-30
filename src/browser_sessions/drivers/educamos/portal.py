@@ -21,7 +21,7 @@ from urllib.parse import unquote, urljoin, urlparse
 from playwright.async_api import Page
 from pypdf import PdfReader
 
-from ..base import Driver, LoginRequired, LoginState, ToolError, tool, untrusted
+from ..base import Driver, FileDownload, LoginRequired, LoginState, ToolError, tool, untrusted
 from .common import TEXT_JS, host, host_in, one_line
 
 GUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
@@ -30,9 +30,9 @@ ZERO_GUID = "00000000-0000-0000-0000-000000000000"
 MONTH_RE = r"^\d{4}-(0[1-9]|1[0-2])$"
 DATE_RE = r"^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$"
 
-# The home page of a parent names the child (personaId) and the parent
-# (propietarioImagen) in its links; the HTML keeps the quotes as &quot;.
-STUDENT_RE = re.compile(rf"personaId&quot;,&quot;value&quot;:&quot;({GUID})", re.I)
+# Each widget on the home page of a parent has a PersonaId: the id of the child or of the
+# parent. The parent id is also in propietarioImagen. The HTML keeps the quotes as &quot;.
+PERSON_RE = re.compile(rf"PersonaId&quot;:&quot;({GUID})", re.I)
 PARENT_RE = re.compile(rf"propietarioImagen=({GUID})", re.I)
 SCHOOL_YEAR_RE = re.compile(rf'id="hdnCalendarioUsuarioActual"\s+value="({GUID})"', re.I)
 
@@ -82,9 +82,19 @@ FILE_JS = """async ([url, max]) => {
   const out = {status: r.status, redirected: false,
                disposition: r.headers.get("content-disposition") || ""};
   if (r.status !== 200) return out;
-  const bytes = new Uint8Array(await r.arrayBuffer());
-  out.size = bytes.length;
-  if (bytes.length > max) return out;
+  // Stop at the limit: a big file must not fill the memory of the browser.
+  out.size = Number(r.headers.get("content-length") || 0);
+  if (out.size > max) { r.body?.cancel(); return out; }
+  const reader = r.body.getReader(), parts = [];
+  out.size = 0;
+  for (let c = await reader.read(); !c.done; c = await reader.read()) {
+    out.size += c.value.length;
+    if (out.size > max) { reader.cancel(); return out; }
+    parts.push(c.value);
+  }
+  const bytes = new Uint8Array(out.size);
+  let at = 0;
+  for (const p of parts) { bytes.set(p, at); at += p.length; }
   let s = "";
   for (let i = 0; i < bytes.length; i += 32768) {
     s += String.fromCharCode(...bytes.subarray(i, i + 32768));
@@ -246,7 +256,8 @@ class Portal(Driver):
         if result["redirected"]:
             self._ids.clear()
             raise LoginRequired
-        if result["status"] == 404 and what:
+        # For the file of an unknown circular, the site gives the status 400 and not 404.
+        if result["status"] in (400, 404) and what:
             raise NotFound(f"Educamos has no such {what}.")
         if result["status"] != 200:
             raise ToolError(
@@ -283,10 +294,15 @@ class Portal(Driver):
         """The child's ("student") or parent's ("parent") id, or the school year's."""
         if which not in self._ids:
             home = await self._call(tab, "/Home/IndexPadres")
-            for key, pattern in (("student", STUDENT_RE), ("parent", PARENT_RE),
-                                 ("school_year", SCHOOL_YEAR_RE)):  # fmt: skip
+            for key, pattern in (("parent", PARENT_RE), ("school_year", SCHOOL_YEAR_RE)):
                 if m := pattern.search(home):
                     self._ids[key] = m[1].lower()
+            # The parent's widgets also give a PersonaId, so the child is the other person.
+            parent = self._ids.get("parent")
+            if parent and (kids := {p.lower() for p in PERSON_RE.findall(home)} - {parent}):
+                # shortcut: with more than one child, this takes the lowest id. Add a child
+                # argument to the tools then.
+                self._ids["student"] = min(kids)
             if which not in self._ids:
                 raise ToolError(
                     f"Could not find the {which} on the Educamos home page. "
@@ -372,7 +388,52 @@ class Portal(Driver):
             except Exception:  # noqa: BLE001 - one attachment must not hide the notice
                 disposition = ""
             body += f"\nAttachment: {_file_name(disposition) or '(the name is not available)'}"
+        if hrefs:
+            # After the page content: the notice's sender must not be able to write this line.
+            return untrusted(body) + (
+                f'\nTo download the attachment, call file_link(kind="notice", id="{notice_id}").'
+            )
         return untrusted(body)
+
+    @tool(
+        "file_link",
+        "Get a one-time download link to a file. Use kind notice for the attachment of a "
+        "notice, and kind circular for the PDF of a circular. The link works one time, for a "
+        "short time. Download the file with a plain GET request, then read it yourself. The "
+        "tool refuses a file that is more than 20 MB.",
+        {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": ["notice", "circular"]},
+                "id": {"type": "string", "maxLength": 36},
+            },
+            "required": ["kind", "id"],
+            "additionalProperties": False,
+        },
+    )
+    async def file_link(self, page: Page, args: dict[str, Any]) -> FileDownload:
+        kind = args["kind"]
+        file_id = _check_id(args["id"], f"list_{kind}s")
+        tab = await self._portal(page)
+        if kind == "circular":
+            data, name = await self._circular_file(tab, file_id)
+        else:
+            try:
+                data, name = await self._file(tab, f"/Avisos/DescargarAdjuntos?avisoId={file_id}")
+            except NotFound as e:
+                raise ToolError(
+                    "The notice has no attachment, or no notice has that id. "
+                    "Use an id from list_notices."
+                ) from e
+        return FileDownload(data, name or f"{kind}-{file_id}")
+
+    async def _circular_file(self, tab: Page, circular_id: str) -> tuple[bytes, str]:
+        try:
+            return await self._file(
+                tab, f"/apis/core/InformacionResumen/DescargarArchivo?circularId={circular_id}"
+            )
+        except NotFound as e:
+            raise ToolError("No circular with that id. Use an id from list_circulars.") from e
 
     @tool(
         "list_circulars",
@@ -410,12 +471,7 @@ class Portal(Driver):
     async def read_circular(self, page: Page, args: dict[str, Any]) -> str:
         circular_id = _check_id(args["id"], "list_circulars")
         tab = await self._portal(page)
-        try:
-            data, name = await self._file(
-                tab, f"/apis/core/InformacionResumen/DescargarArchivo?circularId={circular_id}"
-            )
-        except NotFound as e:
-            raise ToolError("No circular with that id. Use an id from list_circulars.") from e
+        data, name = await self._circular_file(tab, circular_id)
         try:
             # Read the PDF in a thread, with a time limit. A crafted PDF can take very long.
             # shortcut: the limit stops the wait, not the thread (Python cannot stop one); the

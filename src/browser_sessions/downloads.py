@@ -24,6 +24,12 @@ TTL_S = 600
 MAX_LINKS = 5
 
 
+def owner(name: str, created_at: float) -> str:
+    """The owner of a link: a session with this name and this creation time. A new session
+    with the name of a deleted session must not get the links of the deleted session."""
+    return f"{name}@{created_at!r}"
+
+
 @dataclass(frozen=True)
 class _Link:
     session: str

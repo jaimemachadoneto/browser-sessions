@@ -21,7 +21,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from starlette.types import Receive, Scope, Send
 
 from .config import Settings
-from .downloads import TTL_S, Downloads
+from .downloads import TTL_S, Downloads, owner
 from .drivers import ToolError, ToolSpec
 from .drivers.base import FileDownload, untrusted
 from .sessions import Session, SessionManager
@@ -147,7 +147,7 @@ class McpRouter:
         return [types.TextContent(type="text", text=result)]
 
     def _link(self, session: Session, file: FileDownload) -> str:
-        token = self.downloads.put(session.record.name, file)
+        token = self.downloads.put(owner(session.record.name, session.record.created_at), file)
         url = f"{self.settings.public_url}/{session.record.name}/files/{token}"
         name = " ".join(file.name.split())[:200]
         return (

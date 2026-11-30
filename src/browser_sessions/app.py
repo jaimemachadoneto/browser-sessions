@@ -21,6 +21,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from .admin import create_admin_app
 from .config import Settings
+from .downloads import owner
 from .mcp_router import McpRouter
 from .sessions import SessionManager
 from .store import Store
@@ -88,12 +89,10 @@ class App:
     ) -> None:
         # Only a GET request uses the link. A request with a different method must not use it.
         # A link of a deleted session must not work: the owner removed its access.
-        exists = session in self.manager.sessions
-        file = (
-            self.router.downloads.take(session, token)
-            if exists and scope["method"] == "GET"
-            else None
-        )
+        current = self.manager.sessions.get(session)
+        file = None
+        if current is not None and scope["method"] == "GET":
+            file = self.router.downloads.take(owner(session, current.record.created_at), token)
         if file is None:
             await PlainTextResponse("Not found", 404)(scope, receive, send)
             return

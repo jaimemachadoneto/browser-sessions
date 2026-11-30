@@ -346,3 +346,14 @@ async def test_a_link_stops_when_its_session_is_deleted(
     path = await link_path(client, "docs", token)
     await app.manager.delete("docs")
     assert (await client.get(path)).status_code == 404
+
+
+@pytest.mark.usefixtures("file_driver")
+async def test_a_link_does_not_work_for_a_new_session_with_the_same_name(
+    app: App, client: httpx.AsyncClient
+) -> None:
+    _, token = await app.manager.create("docs", "files", None)
+    path = await link_path(client, "docs", token)
+    await app.manager.delete("docs")
+    await app.manager.create("docs", "files", None)
+    assert (await client.get(path)).status_code == 404

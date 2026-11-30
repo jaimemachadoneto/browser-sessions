@@ -14,6 +14,7 @@ import re
 import uuid
 from typing import Any
 
+from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Page
 
 from ..base import Driver, LoginRequired, LoginState, ToolError, tool, untrusted
@@ -22,6 +23,14 @@ from .owa import Owa, first_message, is_outlook
 
 MAIL_URL = "https://outlook.cloud.microsoft/mail/"
 SIGN_IN_HOSTS = ("login.microsoftonline.com", "login.live.com")
+# The questions of Microsoft that the service answers, in Spanish, Catalan and English:
+# trust the school's Educamos domain, and stay signed in. Nothing else.
+KNOWN_PROMPTS = re.compile(
+    r"¿Confía en [\w.-]+\.educamos\.com\?|Confieu en [\w.-]+\.educamos\.com\?|"
+    r"Trust [\w.-]+\.educamos\.com\?|"
+    r"¿Quiere mantener la sesión iniciada\?|Voleu mantenir la sessió iniciada|Stay signed in\?",
+)
+MAX_PROMPTS = 2
 
 log = logging.getLogger(__name__)
 
@@ -170,6 +179,35 @@ class Mail(Driver):
         if not is_outlook(tab.url):
             raise LoginRequired
         return tab
+
+    async def sign_in_mail(self, page: Page, url: str) -> None:
+        """Open the mailbox through the portal's mail link (url). Microsoft then asks two
+        questions: trust the school's domain, and stay signed in. Answer only these two
+        questions. At any other page, stop: a person must look at the page."""
+        tab = await self.mail_tab(page)
+        await tab.goto(url, wait_until="domcontentloaded")
+        for answered in range(MAX_PROMPTS + 1):
+            try:
+                await tab.wait_for_url(lambda u: is_outlook(u) or host(u) in SIGN_IN_HOSTS)
+                if is_outlook(tab.url):
+                    self._owa.watch(tab)
+                    return
+                if answered == MAX_PROMPTS:
+                    break  # a third question: not one of the two known ones
+                button = tab.locator("#idSIButton9")
+                await button.wait_for(state="visible", timeout=15_000)
+            except PlaywrightError as e:
+                raise ToolError("Microsoft did not show the expected sign-in page.") from e
+            text = await tab.locator("body").inner_text()
+            asks_password = await tab.locator("input[type=password]").count()
+            if asks_password or not KNOWN_PROMPTS.search(text):
+                raise ToolError(
+                    "Microsoft showed a sign-in page that the service does not know. "
+                    "Sign in to the mailbox in the live view."
+                )
+            await button.click()
+            await tab.wait_for_load_state("domcontentloaded")
+        raise ToolError("Outlook did not open after the sign-in questions.")
 
     async def mail_state(self, page: Page) -> LoginState:
         tab = await self.mail_tab(page)

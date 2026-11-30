@@ -112,6 +112,18 @@ class Driver:
     async def login_state(self, page: Page) -> LoginState:
         raise NotImplementedError
 
+    # The driver can sign in by itself with sign_in().
+    can_sign_in: ClassVar[bool] = False
+
+    async def sign_in(
+        self, page: Page, username: str, password: str, count_try: Callable[[], None]
+    ) -> None:
+        """Sign in with the username and the password. Call count_try just before the
+        password goes to the site, and only then: the service locks after some tries.
+        Raise ToolError if the site refuses them. Never put the password in an error, a
+        log or a result."""
+        raise NotImplementedError
+
     async def prefill_login(self, page: Page, username: str) -> None:
         """Type the username in the sign-in form when the form shows. Do not type a password."""
 

@@ -19,6 +19,17 @@ from playwright.async_api import BrowserContext, Route
 
 OUTLOOK = "https://outlook.cloud.microsoft"
 SIGN_IN = "https://login.microsoftonline.com"
+# The link of the school's portal ("Mi correo"): Educamos vouches for the account.
+WSFED = (
+    "https://sso2.educamos.com/issue/wsfed?wa=wsignin1.0&wtrealm=urn:federation:MicrosoftOnline"
+    "&wctx=wa%3dwsignin1.0%26wreply%3dhttps%253a%252f%252foutlook.office365.com%252fowa"
+    "%26whr%3dschoolo365.educamos.com"
+)
+# The two prompts of the real sign-in (2026-11-30), in the words of the es-ES page.
+PROMPT = """<!doctype html><html><head><meta charset="utf-8"><title>Iniciar sesión</title></head>
+<body><div id="title">TEXT</div>
+<input type="button" id="idBtn_Back" value="NO">
+<input type="submit" id="idSIButton9" value="YES" onclick="location.href = 'NEXT'"></body></html>"""
 ME = "pau@school.example"
 
 PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>Mail - Outlook</title></head>
@@ -72,12 +83,18 @@ class FakeOutlook:
     refuse_send: bool = False  # CreateItem answers with an error
     owner: str | None = ME  # the address in the user settings
     search_shape: bool = True  # False: the search answers in a shape the driver does not know
+    trust_domain: str = "schoolo365.educamos.com"  # the domain of the first prompt
+    unknown_prompt: bool = False  # True: Microsoft asks for a password, a page not known
+    password_on_trust: bool = False  # True: the trust page also has a password field
+    repeat_trust: bool = False  # True: the trust question comes again and again
+    prompts: list[str] = field(default_factory=list)  # the prompts that were answered
 
     async def install(self, context: BrowserContext) -> None:
         # Nothing else is reached: a test must never talk to the real service.
         await context.route("**/*", lambda route: route.abort())
         await context.route(f"{OUTLOOK}/**", self._serve)
         await context.route(f"{SIGN_IN}/**", self._sign_in)
+        await context.route("https://sso2.educamos.com/issue/wsfed**", self._wsfed)
 
     def expire(self) -> None:
         """The page's token runs out: the next call gets 401 until the page reloads."""
@@ -86,8 +103,45 @@ class FakeOutlook:
     def actions(self) -> list[str]:
         return [c["action"] for c in self.calls]
 
+    async def _wsfed(self, route: Route) -> None:
+        go = f"<script>location.replace('{SIGN_IN}/login.srf?step=trust')</script>"
+        await route.fulfill(body=go, content_type="text/html")
+
+    def _prompt(self, text: str, yes: str, no: str, step: str) -> str:
+        next_url = f"{SIGN_IN}/login.srf?step={step}"
+        return (
+            PROMPT.replace("TEXT", text)
+            .replace("YES", yes)
+            .replace("NO", no)
+            .replace("NEXT", next_url)
+        )
+
     async def _sign_in(self, route: Route) -> None:
-        await route.fulfill(body="<title>Sign in to your account</title>", content_type="text/html")
+        step = urlparse(route.request.url).query.removeprefix("step=")
+        if step == "trust":
+            nxt = "trust" if self.repeat_trust else "kmsi"
+            page = self._prompt(f"¿Confía en {self.trust_domain}?", "Continuar", "Cancelar", nxt)
+            if self.repeat_trust:
+                self.prompts.append("trust")
+            if self.password_on_trust:
+                page = page.replace('<div id="title">', '<input type="password"><div id="title">')
+            if self.unknown_prompt:
+                page = PROMPT.replace("TEXT", "Escribir contraseña").replace(
+                    "YES", "Iniciar sesión"
+                )
+                page = page.replace('value="NO"', 'value="Atrás"').replace(
+                    'id="title">', 'id="title"><input type="password" id="i0118">'
+                )
+        elif step == "kmsi":
+            self.prompts.append("trust")
+            page = self._prompt("¿Quiere mantener la sesión iniciada?", "Sí", "No", "done")
+        elif step == "done":
+            self.prompts.append("kmsi")
+            self.signed_in = True
+            page = f"<script>location.replace('{OUTLOOK}/mail/')</script>"
+        else:  # the page that asks for an address
+            page = "<title>Sign in to your account</title><input type=email id=i0116>"
+        await route.fulfill(body=page, content_type="text/html; charset=utf-8")
 
     async def _serve(self, route: Route) -> None:
         req = route.request

@@ -145,7 +145,7 @@ main { max-width: 1120px; margin: 0 auto; padding: 28px 20px 48px; }
 .status.logged_in::before { animation: pulse 2.4s infinite; }
 .status.login_required, .status.starting, .status.pending, .status.approved { color: var(--warn); background: var(--warn-soft); }
 .status.starting::before, .status.pending::before, .status.approved::before { animation: pulse 1.4s infinite; }
-.status.unresponsive, .status.down, .status.failed, .status.rejected { color: var(--bad); background: var(--bad-soft); }
+.status.sign_in_locked, .status.unresponsive, .status.down, .status.failed, .status.rejected { color: var(--bad); background: var(--bad-soft); }
 
 /* ---- buttons and forms ---- */
 .btn {
@@ -267,6 +267,8 @@ kbd { font-family: inherit; font-size: 12px; font-weight: 700; padding: 1px 6px;
 .auth form { text-align: left; margin-top: 18px; display: grid; gap: 14px; }
 .reveal { animation: glow 2.4s var(--ease) 1; }
 .danger-zone { border-color: color-mix(in srgb, var(--bad) 35%, var(--line)); }
+.notice.warn { display: grid; gap: 10px; padding: 12px; border-radius: var(--radius, 8px); color: var(--warn); background: var(--warn-soft); }
+.notice.warn p { margin: 0; color: var(--text, inherit); }
 .banner { display: flex; gap: 10px; align-items: center; padding: 8px 20px; justify-content: center; font-size: 13px; font-weight: 600; color: var(--warn); background: var(--warn-soft); }
 
 /* ---- toasts ---- */

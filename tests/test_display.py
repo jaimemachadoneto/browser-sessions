@@ -23,3 +23,19 @@ def test_leaves_out_the_hosts_library_path(monkeypatch: pytest.MonkeyPatch) -> N
     env = display_env(":101")
     assert "LD_LIBRARY_PATH" not in env
     assert env["HOME"] == "/home/someone"
+
+
+def test_the_browser_does_not_get_the_secrets_of_the_service(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in (
+        "BWS_MASTER_KEY",
+        "BWS_SECRET_KEY",
+        "BWS_OIDC_CLIENT_SECRET",
+        "BWS_ADMIN_PASSWORD",
+    ):
+        monkeypatch.setenv(name, "secret")
+    monkeypatch.setenv("TZ", "Europe/Madrid")
+    env = display_env(":101")
+    assert not [k for k in env if k.startswith("BWS_")]
+    assert env["TZ"] == "Europe/Madrid"

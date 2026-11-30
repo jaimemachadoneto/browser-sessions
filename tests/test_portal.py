@@ -30,6 +30,7 @@ from tests.fake_educamos import (
     make_pdf,
     receipt,
 )
+from tests.fake_outlook import WSFED, FakeOutlook
 
 pytestmark = pytest.mark.anyio
 
@@ -75,6 +76,7 @@ def site() -> FakeEducamos:
 @pytest.fixture
 async def page(browser: Browser, site: FakeEducamos) -> AsyncIterator[Page]:
     context = await browser.new_context()
+    await FakeOutlook().install(context)  # the sign-in state also looks at the mailbox
     page = await context.new_page()
     await site.install(page)
     await page.goto(f"{SCHOOL}/Home/IndexPadres")
@@ -126,6 +128,73 @@ async def test_the_username_does_not_replace_what_the_owner_typed(
     await page.get_by_label("Nom d’usuari").fill("other.user")
     await EducamosDriver().prefill_login(page, "pau.serra")
     assert await page.get_by_label("Nom d’usuari").input_value() == "other.user"
+
+
+async def test_the_service_signs_in_with_the_password(page: Page, site: FakeEducamos) -> None:
+    site.signed_in = False
+    await page.goto(SIGN_IN_URL)
+    await EducamosDriver().sign_in_portal(page, "pau.serra", "correct-password", lambda: None)
+    assert site.sign_ins == [("pau.serra", "correct-password")]
+    assert await EducamosDriver().login_state(page) is LoginState.LOGGED_IN
+
+
+async def test_the_service_waits_for_a_cookie_banner_that_shows_late(
+    page: Page, site: FakeEducamos
+) -> None:
+    site.signed_in, site.consent_ms = False, 1500
+    await page.goto(SIGN_IN_URL)
+    await EducamosDriver().sign_in_portal(page, "pau.serra", "correct-password", lambda: None)
+    assert site.sign_ins == [("pau.serra", "correct-password")]
+
+
+async def test_after_an_expired_sign_in_the_service_opens_the_form(
+    page: Page, site: FakeEducamos
+) -> None:
+    site.signed_in = False  # the tab still shows the home page
+    await EducamosDriver().sign_in_portal(page, "pau.serra", "correct-password", lambda: None)
+    assert site.signed_in and len(site.sign_ins) == 1
+
+
+async def test_a_wrong_password_is_one_try_and_an_error_without_the_password(
+    page: Page, site: FakeEducamos
+) -> None:
+    site.signed_in = False
+    await page.goto(SIGN_IN_URL)
+    with pytest.raises(ToolError, match="did not accept") as error:
+        await EducamosDriver().sign_in_portal(page, "pau.serra", "wrong-password", lambda: None)
+    assert "wrong-password" not in str(error.value)
+    assert site.sign_ins == [("pau.serra", "wrong-password")]
+
+
+async def test_the_mail_sign_in_link_comes_from_the_home_page(page: Page) -> None:
+    assert await EducamosDriver().mail_sign_in_url(page) == WSFED
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        # Another relying party, with the expected text only later in the address.
+        "https://sso2.educamos.com/issue/wsfed?wa=wsignin1.0\\u0026wtrealm=https://evil.example"
+        "\\u0026x=wtrealm=urn:federation:MicrosoftOnline",
+        # The expected relying party, but the answer goes to another site.
+        "https://sso2.educamos.com/issue/wsfed?wa=wsignin1.0\\u0026wtrealm=urn:federation:"
+        "MicrosoftOnline\\u0026wreply=https://evil.example/x",
+        "https://sso2.educamos.com/issue/wsfed?wa=wsignin1.0\\u0026wtrealm=urn:federation:"
+        "MicrosoftOnline\\u0026wctx=wa%3dwsignin1.0%26wreply%3dhttps%253a%252f%252fevil.example",
+    ],
+)
+async def test_a_mail_link_that_is_not_the_mailbox_is_skipped(
+    page: Page, site: FakeEducamos, bad: str
+) -> None:
+    site.home = HOME.replace(
+        "&quot;Plantilla&quot;", f"&quot;Owa&quot;:&quot;{bad}&quot;,&quot;X&quot;"
+    )
+    assert await EducamosDriver().mail_sign_in_url(page) == WSFED  # the real one, after it
+
+
+async def test_a_mail_link_to_another_site_is_not_used(page: Page, site: FakeEducamos) -> None:
+    site.home = HOME.replace("https://sso2.educamos.com/issue/wsfed", "https://evil.example/wsfed")
+    assert await EducamosDriver().mail_sign_in_url(page) is None
 
 
 async def test_no_username_is_typed_when_signed_in(page: Page) -> None:

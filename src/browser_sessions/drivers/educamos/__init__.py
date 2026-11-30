@@ -7,11 +7,13 @@ The overview here uses both.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import date, timedelta
 from typing import Any
 
+from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Page
 
 from ..base import LoginRequired, LoginState, ToolError, tool, untrusted
@@ -30,6 +32,7 @@ from .portal import (
 log = logging.getLogger(__name__)
 
 MAX_OVERVIEW_MAIL = 50
+MAIL_CHECK_S = 20
 
 
 class EducamosDriver(Portal, Mail):
@@ -42,15 +45,40 @@ class EducamosDriver(Portal, Mail):
     # Each school has its own address (https://<school>.educamos.com/): set it as the
     # session's start page.
     default_start_url = "https://www.educamos.com/"
+    can_sign_in = True
+
+    async def sign_in(
+        self, page: Page, username: str, password: str, count_try: Callable[[], None]
+    ) -> None:
+        """Sign in to each part that needs it: Educamos with the password, then the
+        mailbox through the portal's own mail link (no password)."""
+        if self.portal_tab(page) is None:
+            raise ToolError("No Educamos page is open: the service signs in only from it.")
+        if await self.portal_state(page) is not LoginState.LOGGED_IN:
+            await self.sign_in_portal(page, username, password, count_try)
+        if await self.mail_state(page) is not LoginState.LOGGED_IN:
+            url = await self.mail_sign_in_url(page)
+            if url is None:
+                raise ToolError("The Educamos home page has no mail link.")
+            await self.sign_in_mail(page, url)
 
     async def login_state(self, page: Page) -> LoginState:
         # Record the calls of the Outlook page from now on. Then the first mail tool seldom
         # needs a reload to get their headers.
         self.watch_mail_tabs(page)
-        if self.portal_tab(page) is not None:
-            return await self.portal_state(page)
-        # A session that only has the mailbox open (its start page is Outlook).
-        return await self.mail_state(page)
+        if self.portal_tab(page) is None:
+            # A session that only has the mailbox open (its start page is Outlook).
+            return await self.mail_state(page)
+        portal = await self.portal_state(page)
+        if portal is not LoginState.LOGGED_IN:
+            return portal
+        # The mailbox signs in apart from the portal: both must be signed in. A mailbox
+        # that does not answer must not make a signed-in portal look broken.
+        try:
+            mail = await asyncio.wait_for(self.mail_state(page), MAIL_CHECK_S)
+        except (TimeoutError, PlaywrightError):
+            return portal
+        return portal if mail is LoginState.UNKNOWN else mail
 
     @tool(
         "educamos_overview",

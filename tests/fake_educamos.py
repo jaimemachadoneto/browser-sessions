@@ -15,6 +15,8 @@ from urllib.parse import parse_qs, quote, urlparse
 
 from playwright.async_api import Page, Route
 
+from tests.fake_outlook import WSFED
+
 SCHOOL = "https://school.educamos.com"
 SSO = "https://sso2.educamos.com"
 STUDENT = "11111111-2222-3333-4444-555555555555"
@@ -24,6 +26,12 @@ Answer = tuple[Any, ...]  # status, content type, body[, headers]
 LAST_YEAR = "99999999-bbbb-cccc-dddd-eeeeeeeeeeee"
 SCHOOL_YEAR = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 
+# As the real page (2026-11-30): the Microsoft 365 links are a JSON object in the page, with
+# "&" written as \u0026. The first one is a template, not a link.
+TEMPLATE = (
+    "https://sso2.educamos.com/issue/wsfed?wa=wsignin1.0\\u0026wtrealm=urn:federation:"
+    "MicrosoftOnline\\u0026wctx=wa%3dwsignin1.0%26wreply%3dUrlSitio%26whr%3dDominioInstitucion"
+)
 HOME = f"""<!doctype html><html><head><title>Educamos - Home</title></head><body>
 <nav aria-label="menú superior"><a href="/">home</a></nav>
 <img data-url="/Imagen/CargarImagen?propietarioImagen={PARENT}&amp;tipo=1" alt="imagen usuario">
@@ -32,6 +40,9 @@ HOME = f"""<!doctype html><html><head><title>Educamos - Home</title></head><body
   &quot;PersonaId&quot;:&quot;{PARENT}&quot;,&quot;RolBaseId&quot;:null}}"></div>
 <div data-parametros="{{&quot;NumeroElementos&quot;:3,
   &quot;PersonaId&quot;:&quot;{STUDENT}&quot;,&quot;RolBaseId&quot;:null}}"></div>
+<input type="hidden" id="urlsO365" value="{{&quot;Plantilla&quot;:&quot;{TEMPLATE}&quot;,
+  &quot;Owa&quot;:&quot;{WSFED.replace("&", "\\u0026")}&quot;,
+  &quot;TeamsO365&quot;:&quot;{TEMPLATE.replace("UrlSitio", "teams")}&quot;}}">
 <p>Marta</p></body></html>"""
 
 TERMS = {
@@ -69,15 +80,23 @@ AUTHORIZATIONS_PAGE = (
     + "</body></html>"
 )  # fmt: skip
 
+# As the real page (2026-11-30): a consent banner, and a form that a script sends.
 SIGN_IN = """<!doctype html><html><head><title>Educamos</title></head><body>
-<div role="dialog" aria-label="Gestión del consentimiento" id="consent">
-  <button>Configurar</button><button>Rechazar y cerrar</button><button>Aceptar</button>
+<div role="dialog" aria-label="Gestió del consentiment" id="consent" hidden
+  style="position:fixed;inset:0;background:#fff">
+  <button>Configura</button><button>Refusar i tancar</button><button>Accepta</button>
 </div>
-<main><label for="u">Nom d’usuari</label><input id="u" type="text" aria-label="Nom d’usuari">
-<label for="p">Contrasenya</label><input id="p" type="password" aria-label="Contrasenya">
-<button>Accedeix</button></main>
+<main><form id="f" method="post" action="/Autenticacion/Acceder?ReturnUrl=%2f">
+<label for="NombreUsuario">Nom d’usuari</label><input id="NombreUsuario" name="NombreUsuario">
+<label for="Clave">Contrasenya</label><input id="Clave" name="Clave" type="password">
+<button type="button" id="btnAcceder"
+  onclick="if (window.consentDone) document.getElementById('f').submit()">Accedeix</button>
+<p id="error">ERROR</p></form></main>
 <script>document.querySelectorAll("#consent button").forEach(b =>
-  b.onclick = () => document.getElementById("consent").hidden = true);</script></body></html>"""
+  b.onclick = () => { document.getElementById("consent").remove(); window.consentDone = true; });
+// As the real banner: it shows after the form, and covers it.
+setTimeout(() => document.getElementById("consent")?.removeAttribute("hidden"), CONSENT_MS);
+</script></body></html>"""
 
 
 @dataclass
@@ -128,6 +147,9 @@ def make_pdf(text: str) -> bytes:
 @dataclass
 class FakeEducamos:
     signed_in: bool = True
+    credentials: tuple[str, str] = ("pau.serra", "correct-password")
+    sign_ins: list[tuple[str, str]] = field(default_factory=list)  # what the form sent
+    consent_ms: int = 0  # when the cookie banner shows
     home: str = HOME
     notices: list[Notice] = field(default_factory=list)
     circulars: list[Circular] = field(default_factory=list)
@@ -153,8 +175,24 @@ class FakeEducamos:
     def sent(self, path: str) -> list[dict[str, Any]]:
         return [r for r in self.requests if r["path"] == path]
 
+    def _sign_in_page(self, error: str = "") -> str:
+        return SIGN_IN.replace("ERROR", error).replace("CONSENT_MS", str(self.consent_ms))
+
     async def _sso(self, route: Route) -> None:
-        await route.fulfill(body=SIGN_IN, content_type="text/html; charset=utf-8")
+        req = route.request
+        if req.method == "POST":
+            form = {k: v[0] for k, v in parse_qs(req.post_data or "").items()}
+            self.sign_ins.append((form.get("NombreUsuario", ""), form.get("Clave", "")))
+            if self.sign_ins[-1] == self.credentials:
+                self.signed_in = True
+                # As the real site: a page whose script goes on to the school's site.
+                go = f'<script>location.href = "{SCHOOL}/Home/IndexPadres"</script>'
+                await route.fulfill(body=go, content_type="text/html; charset=utf-8")
+                return
+            page = self._sign_in_page("Usuari o contrasenya incorrectes")
+            await route.fulfill(body=page, content_type="text/html; charset=utf-8")
+            return
+        await route.fulfill(body=self._sign_in_page(), content_type="text/html; charset=utf-8")
 
     async def _school(self, route: Route) -> None:
         req = route.request
@@ -168,9 +206,13 @@ class FakeEducamos:
             {"method": req.method, "path": url.path, "query": parse_qs(url.query), "body": body}
         )
         if not self.signed_in:
-            await route.fulfill(
-                status=302, headers={"location": f"{SSO}/Autenticacion/Acceder?ReturnUrl=%2f"}
-            )
+            sign_in = f"{SSO}/Autenticacion/Acceder?ReturnUrl=%2f"
+            if req.is_navigation_request():
+                # The browser follows a 302 of a page load past the routes, to the real site.
+                go = f'<script>location.href = "{sign_in}"</script>'
+                await route.fulfill(body=go, content_type="text/html; charset=utf-8")
+                return
+            await route.fulfill(status=302, headers={"location": sign_in})
             return
         if url.path in self.broken:
             await route.fulfill(status=500, body='"Nullable object must have a value."',

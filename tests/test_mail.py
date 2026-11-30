@@ -17,7 +17,15 @@ from playwright.async_api import Browser, Page
 from browser_sessions.drivers import LoginRequired, LoginState, ToolError
 from browser_sessions.drivers.base import UNTRUSTED_NOTE
 from browser_sessions.drivers.educamos import EducamosDriver
-from tests.fake_outlook import ME, OUTLOOK, SIGN_IN, Conversation, FakeOutlook, Message
+from tests.fake_outlook import (
+    ME,
+    OUTLOOK,
+    SIGN_IN,
+    WSFED,
+    Conversation,
+    FakeOutlook,
+    Message,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -342,3 +350,53 @@ async def test_no_reply_when_the_mailbox_does_not_tell_its_address(
     with pytest.raises(ToolError, match="own address"):
         await call(page, "reply_to_message", id="conv-sortida", body="Hola")
     assert outlook.sent == []
+
+
+async def test_the_mail_sign_in_answers_the_two_known_prompts(
+    page: Page, outlook: FakeOutlook
+) -> None:
+    outlook.signed_in = False
+    await page.goto(f"{SIGN_IN}/login.srf")
+    await EducamosDriver().sign_in_mail(page, WSFED)
+    assert outlook.prompts == ["trust", "kmsi"] and outlook.signed_in
+    assert await EducamosDriver().login_state(page) is LoginState.LOGGED_IN
+
+
+async def test_an_unknown_microsoft_page_stops_the_mail_sign_in(
+    page: Page, outlook: FakeOutlook
+) -> None:
+    outlook.signed_in, outlook.unknown_prompt = False, True
+    await page.goto(f"{SIGN_IN}/login.srf")
+    with pytest.raises(ToolError, match="does not know"):
+        await EducamosDriver().sign_in_mail(page, WSFED)
+    assert outlook.prompts == [] and not outlook.signed_in
+
+
+async def test_the_mail_sign_in_does_not_trust_a_domain_of_another_site(
+    page: Page, outlook: FakeOutlook
+) -> None:
+    outlook.signed_in, outlook.trust_domain = False, "evil.example"
+    await page.goto(f"{SIGN_IN}/login.srf")
+    with pytest.raises(ToolError, match="does not know"):
+        await EducamosDriver().sign_in_mail(page, WSFED)
+    assert outlook.prompts == []
+
+
+async def test_a_known_question_with_a_password_field_stops_the_mail_sign_in(
+    page: Page, outlook: FakeOutlook
+) -> None:
+    outlook.signed_in, outlook.password_on_trust = False, True
+    await page.goto(f"{SIGN_IN}/login.srf")
+    with pytest.raises(ToolError, match="does not know"):
+        await EducamosDriver().sign_in_mail(page, WSFED)
+    assert outlook.prompts == []
+
+
+async def test_the_mail_sign_in_answers_at_most_two_questions(
+    page: Page, outlook: FakeOutlook
+) -> None:
+    outlook.signed_in, outlook.repeat_trust = False, True
+    await page.goto(f"{SIGN_IN}/login.srf")
+    with pytest.raises(ToolError, match="did not open"):
+        await EducamosDriver().sign_in_mail(page, WSFED)
+    assert len(outlook.prompts) <= 3  # the page shows 3 times at most: 2 answers

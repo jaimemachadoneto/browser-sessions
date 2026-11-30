@@ -13,11 +13,13 @@ import html
 import io
 import json
 import re
+from collections.abc import Callable
 from datetime import date, datetime
 from email.header import decode_header, make_header
 from typing import Any, Literal
-from urllib.parse import unquote, urljoin, urlparse
+from urllib.parse import parse_qs, unquote, urljoin, urlparse
 
+from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Page
 from pypdf import PdfReader
 
@@ -56,7 +58,11 @@ PARENT_ROLE = 3
 # The sign-in page of Educamos, in Catalan, Spanish and English.
 LABELS = {
     "username": re.compile(r"^(Nom d.usuari|Nombre de usuario|Usuario|User ?name)$", re.I),
-    "refuse_cookies": re.compile(r"^(Rechazar y cerrar|Rebutja i tanca|Reject and close)", re.I),
+    "password": re.compile(r"^(Contrasenya|Contraseña|Clave|Password)$", re.I),
+    "sign_in": re.compile(r"^(Accedeix|Acceder|Entrar|Sign in)$", re.I),
+    "refuse_cookies": re.compile(
+        r"^(Rechazar y cerrar|Rebutja i tanca|Refusar i tancar|Reject and close)", re.I
+    ),
 }
 
 # One call as the page makes it. "redirect: manual" keeps a call that the site
@@ -103,6 +109,14 @@ FILE_JS = """async ([url, max]) => {
   return out;
 }"""
 MAX_FILE = 20_000_000
+# The sign-in link to the school's Microsoft 365 mailbox: only on Educamos's own sign-in host.
+WSFED_URL = "https://sso2.educamos.com/issue/wsfed?"
+# The home page has the Microsoft 365 links as a JSON object in an attribute: quotes as
+# &quot;, and "&" as \u0026. The mailbox link has the key "Owa".
+MAIL_LINK_RE = re.compile(r"&quot;Owa&quot;:&quot;(https://[^&\"\s]+)&quot;")
+CONSENT_WAIT_MS = 5_000
+FORM_WAIT_MS = 15_000
+SIGN_IN_WAIT_MS = 30_000  # the site's answer to the form
 MAX_PDF_PAGES = 50
 PDF_SECONDS = 30
 MAX_ATTACHMENTS = 5
@@ -174,6 +188,34 @@ def _is_educamos(url: str) -> bool:
     return host_in(url, ("educamos.com",))
 
 
+def _is_mailbox_sign_in(url: str) -> bool:
+    """Whether url is Educamos's sign-in to the school's Microsoft 365 mailbox, and only
+    that: the page holds text that others write, so a link must not send the account's
+    sign-in to another site."""
+    if not url.startswith(WSFED_URL):
+        return False
+    query = parse_qs(urlparse(url).query)
+    ctx = parse_qs(query.get("wctx", [""])[0])
+    return (
+        query.get("wa") == ["wsignin1.0"]
+        and query.get("wtrealm") == ["urn:federation:MicrosoftOnline"]
+        and "wreply" not in query
+        and len(ctx.get("wreply", [])) == 1
+        and urlparse(ctx["wreply"][0]).hostname == "outlook.office365.com"
+    )
+
+
+async def _refuse_cookies(tab: Page) -> None:
+    """The consent banner covers the form on a fresh profile: refuse the optional cookies.
+    The banner shows some time after the form, so wait for it a short time."""
+    refuse = tab.get_by_role("button", name=LABELS["refuse_cookies"]).first
+    try:
+        await refuse.wait_for(state="visible", timeout=CONSENT_WAIT_MS)
+    except PlaywrightError:
+        return  # no banner: a profile that answered it before
+    await refuse.click()
+
+
 def _is_sign_in(url: str) -> bool:
     return _is_educamos(url) and host(url).startswith("sso")
 
@@ -218,13 +260,57 @@ class Portal(Driver):
         tab = self.portal_tab(page)
         if tab is None or not _is_sign_in(tab.url):
             return
-        # The consent banner covers the form on a fresh profile: refuse the optional cookies.
-        refuse = tab.get_by_role("button", name=LABELS["refuse_cookies"])
-        if await refuse.count() and await refuse.first.is_visible():
-            await refuse.first.click()
+        await _refuse_cookies(tab)
         field = tab.get_by_label(LABELS["username"]).first
         if await field.count() and not await field.input_value():
             await field.fill(username)
+
+    async def mail_sign_in_url(self, page: Page) -> str | None:
+        """The "Mi correo" link of the home page: Educamos vouches for the account to
+        Microsoft, so the mailbox signs in with no password. None if the page has none."""
+        home = await self._call(await self._portal(page), "/Home/IndexPadres")
+        for m in MAIL_LINK_RE.finditer(home):
+            url = m[1].replace("\\u0026", "&")
+            if _is_mailbox_sign_in(url):
+                return url
+        return None
+
+    async def sign_in_portal(
+        self, page: Page, username: str, password: str, count_try: Callable[[], None]
+    ) -> None:
+        """Sign in to Educamos with one try. Call count_try just before the password goes.
+        Raise ToolError if the site refuses it, with no text of the browser: the error of
+        a browser call can hold the typed password."""
+        tab = self.portal_tab(page)
+        if tab is None:
+            raise ToolError("No Educamos page is open in the session's browser.")
+        if not _is_sign_in(tab.url):
+            # The tab still shows a page, but the site signed out: its address goes to the form.
+            origin = urlparse(tab.url)
+            await tab.goto(f"{origin.scheme}://{origin.netloc}/", wait_until="domcontentloaded")
+            try:
+                await tab.wait_for_url(_is_sign_in, timeout=10_000)
+            except PlaywrightError:
+                return  # the site is still signed in: it did not go to the form
+        self._ids.clear()  # another account can have other ids
+        try:
+            await _refuse_cookies(tab)
+            await tab.get_by_label(LABELS["username"]).first.fill(username)
+            await tab.get_by_label(LABELS["password"]).first.fill(password)
+            submit = tab.get_by_role("button", name=LABELS["sign_in"]).first
+            await submit.wait_for(state="visible", timeout=FORM_WAIT_MS)
+        except PlaywrightError:
+            raise ToolError(
+                "The Educamos sign-in form changed. The service did not sign in."
+            ) from None
+        count_try()
+        try:
+            await submit.click(timeout=FORM_WAIT_MS)
+            await tab.wait_for_url(lambda url: not _is_sign_in(url), timeout=SIGN_IN_WAIT_MS)
+        except PlaywrightError:
+            raise ToolError(
+                "Educamos did not accept the sign-in. Examine the username and the password."
+            ) from None
 
     async def _portal(self, page: Page) -> Page:
         tab = self.portal_tab(page)

@@ -27,7 +27,11 @@ HOST_ONLY_VARS = (*HOST_DISPLAY_VARS, "LD_LIBRARY_PATH")
 
 
 def display_env(display: str) -> dict[str, str]:
-    env = {k: v for k, v in os.environ.items() if k not in HOST_ONLY_VARS}
+    # The browser runs pages from other sites: it must not hold the secrets of the
+    # service (BWS_MASTER_KEY and the others).
+    env = {
+        k: v for k, v in os.environ.items() if k not in HOST_ONLY_VARS and not k.startswith("BWS_")
+    }
     env["DISPLAY"] = display
     return env
 

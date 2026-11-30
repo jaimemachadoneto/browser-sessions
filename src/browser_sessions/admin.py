@@ -38,7 +38,7 @@ from .auth import (
 from .config import Settings
 from .drivers import DRIVERS
 from .resources import MemoryStats, human
-from .sessions import Session, SessionManager, Status, parse_send_to
+from .sessions import MAX_SIGN_IN_TRIES, Session, SessionManager, Status, parse_send_to
 from .store import Approval, StoreError
 
 log = logging.getLogger(__name__)
@@ -51,6 +51,7 @@ STATUS_TEXT = {
     Status.STARTING: "Starting",
     Status.LOGGED_IN: "Signed in",
     Status.LOGIN_REQUIRED: "Sign-in needed",
+    Status.SIGN_IN_LOCKED: "Sign-in locked",
     Status.UNRESPONSIVE: "Not responding",
     Status.DOWN: "Down",
 }
@@ -161,6 +162,8 @@ def create_admin_app(settings: Settings, manager: SessionManager) -> Starlette:
             csrf=csrf_token(request.session),
             public_url=settings.public_url,
             status_text=STATUS_TEXT,
+            max_sign_in_tries=MAX_SIGN_IN_TRIES,
+            has_master_key=settings.master_key is not None,
             auth_off=settings.admin_auth == "off",
             pending_count=store.count_pending(),
             token_ttls=TOKEN_TTLS,
@@ -343,6 +346,38 @@ def create_admin_app(settings: Settings, manager: SessionManager) -> Starlette:
         manager.set_start_url(session.record.name, url)
         store.audit(session.record.name, admin(request), "start-url", url[:300])
         flash(request, "Start page saved. It opens on the next restart.")
+        return RedirectResponse(f"/admin/sessions/{session.record.name}", 303)
+
+    async def change_password(request: Request) -> Response:
+        session = session_or_404(request)
+        data = await form(request)
+        name = session.record.name
+        if data.get("remove"):
+            manager.set_password(name, "")
+            store.audit(name, admin(request), "password", "removed")
+            flash(request, "Password removed. The service no longer signs in by itself.")
+            return RedirectResponse(f"/admin/sessions/{name}", 303)
+        password = str(data.get("password", ""))
+        if settings.master_key is None:
+            return detail_page(request, session, 400, "Set BWS_MASTER_KEY to save a password.")
+        if not password or len(password) > 500 or not password.isprintable():
+            return detail_page(
+                request,
+                session,
+                400,
+                "The password must be one line of text, from 1 to 500 characters.",
+            )
+        manager.set_password(name, password)
+        store.audit(name, admin(request), "password", "set")  # never the value
+        flash(request, "Password saved. The service signs in by itself at the next check.")
+        return RedirectResponse(f"/admin/sessions/{name}", 303)
+
+    async def unlock_sign_in(request: Request) -> Response:
+        session = session_or_404(request)
+        await form(request)
+        manager.set_sign_in_failures(session.record.name, 0)
+        store.audit(session.record.name, admin(request), "unlock sign-in", "")
+        flash(request, "Automatic sign-in unlocked. The next sign-in check tries again.")
         return RedirectResponse(f"/admin/sessions/{session.record.name}", 303)
 
     async def change_username(request: Request) -> Response:
@@ -551,6 +586,8 @@ def create_admin_app(settings: Settings, manager: SessionManager) -> Starlette:
         Route("/admin/sessions/{name}/type", type_text, methods=["POST"]),
         Route("/admin/sessions/{name}/start-url", change_start_url, methods=["POST"]),
         Route("/admin/sessions/{name}/username", change_username, methods=["POST"]),
+        Route("/admin/sessions/{name}/unlock", unlock_sign_in, methods=["POST"]),
+        Route("/admin/sessions/{name}/password", change_password, methods=["POST"]),
         Route("/admin/sessions/{name}/send-to", change_send_to, methods=["POST"]),
         Route("/admin/sessions/{name}/delete", delete, methods=["POST"]),
         Route("/admin/sessions/{name}/view", view),

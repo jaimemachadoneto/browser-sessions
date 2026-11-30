@@ -8,9 +8,10 @@ from typing import Any
 import pytest
 from playwright.async_api import Browser, Page
 
-from browser_sessions.drivers.base import UNTRUSTED_NOTE
+from browser_sessions.drivers.base import UNTRUSTED_NOTE, LoginState, ToolError
 from browser_sessions.drivers.educamos import EducamosDriver
 from tests.fake_educamos import (
+    HOME,
     SCHOOL,
     TERMS,
     Circular,
@@ -196,3 +197,45 @@ async def test_new_incidents_come_with_the_totals_of_the_year(
     text = await overview(page, {})
     assert "Year so far: Total comportament positiu: 1; Total comportament negatiu: 1" in text
     assert "| fecha" not in text and "- fecha" not in text  # a row without a date is left out
+
+
+async def test_a_signed_out_mailbox_means_a_sign_in_is_needed(
+    page: Page, outlook: FakeOutlook
+) -> None:
+    outlook.signed_in = False
+    assert await EducamosDriver().login_state(page) is LoginState.LOGIN_REQUIRED
+
+
+async def test_the_sign_in_signs_in_only_the_part_that_needs_it(
+    page: Page, site: FakeEducamos, outlook: FakeOutlook
+) -> None:
+    outlook.signed_in = False
+    await EducamosDriver().sign_in(page, "pau.serra", "correct-password", lambda: None)
+    assert site.sign_ins == [] and outlook.prompts == ["trust", "kmsi"]
+    assert await EducamosDriver().login_state(page) is LoginState.LOGGED_IN
+
+
+async def test_the_sign_in_signs_in_both_parts(
+    page: Page, site: FakeEducamos, outlook: FakeOutlook
+) -> None:
+    site.signed_in = outlook.signed_in = False
+    await EducamosDriver().sign_in(page, "pau.serra", "correct-password", lambda: None)
+    assert site.sign_ins == [("pau.serra", "correct-password")]
+    assert outlook.prompts == ["trust", "kmsi"]
+    assert await EducamosDriver().login_state(page) is LoginState.LOGGED_IN
+
+
+async def test_a_mailbox_that_does_not_answer_does_not_hide_a_signed_in_portal(
+    page: Page, outlook: FakeOutlook
+) -> None:
+    outlook.status["FindConversation"] = 500
+    assert await EducamosDriver().login_state(page) is LoginState.LOGGED_IN
+
+
+async def test_the_sign_in_needs_a_mail_link(
+    page: Page, site: FakeEducamos, outlook: FakeOutlook
+) -> None:
+    outlook.signed_in = False
+    site.home = HOME.replace("&quot;Owa&quot;", "&quot;Other&quot;")
+    with pytest.raises(ToolError, match="no mail link"):
+        await EducamosDriver().sign_in(page, "pau.serra", "correct-password", lambda: None)

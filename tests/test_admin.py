@@ -7,6 +7,7 @@ from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from browser_sessions.app import App
+from browser_sessions.sessions import Health, Status
 from browser_sessions.store import Store
 
 from .conftest import BASE_URL, PASSWORD, FakeManager, make_settings
@@ -347,3 +348,39 @@ async def test_new_email_approval_shows_recipients(app: App, client: httpx.Async
     await app.manager.request(session, "mail", {"to": ["teacher@school.cat"], "text": "hi"})
     page = (await client.get("/admin/sessions/mail")).text
     assert "New email waiting for you" in page and "teacher@school.cat" in page
+
+
+async def test_a_locked_sign_in_shows_and_the_owner_can_unlock_it(
+    app: App, client: httpx.AsyncClient
+) -> None:
+    csrf = await login(client)
+    await app.manager.create("mail", "fake", None)
+    app.manager.set_sign_in_failures("mail", 2)
+    app.manager.sessions["mail"].health = Health(Status.SIGN_IN_LOCKED)
+    page = (await client.get("/admin/sessions/mail")).text
+    assert "Automatic sign-in stopped" in page and "/admin/sessions/mail/unlock" in page
+    resp = await client.post("/admin/sessions/mail/unlock", data={"csrf": csrf})
+    assert resp.status_code == 303
+    assert app.manager.store.get("mail").sign_in_failures == 0  # type: ignore[union-attr]
+    assert app.manager.sessions["mail"].record.sign_in_failures == 0
+    assert app.manager.store.audit_log("mail")[0].action == "unlock sign-in"
+
+
+async def test_unlock_needs_the_csrf_token(app: App, client: httpx.AsyncClient) -> None:
+    await login(client)
+    await app.manager.create("mail", "fake", None)
+    app.manager.set_sign_in_failures("mail", 2)
+    resp = await client.post("/admin/sessions/mail/unlock", data={"csrf": "wrong"})
+    assert resp.status_code in (400, 403)
+    assert app.manager.store.get("mail").sign_in_failures == 2  # type: ignore[union-attr]
+
+
+async def test_without_a_master_key_the_password_cannot_be_saved(
+    app: App, client: httpx.AsyncClient
+) -> None:
+    csrf = await login(client)
+    await app.manager.create("mail", "fake", None)
+    assert "BWS_MASTER_KEY" in (await client.get("/admin/sessions/mail")).text
+    resp = await client.post("/admin/sessions/mail/password", data={"csrf": csrf, "password": "x"})
+    assert resp.status_code == 400
+    assert app.manager.store.get("mail").sealed_password == ""  # type: ignore[union-attr]

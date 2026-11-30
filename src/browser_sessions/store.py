@@ -57,8 +57,14 @@ class SessionRecord:
     # Who tools that write to new addresses may write to: addresses, "@domain"
     # entries, or "*" for anyone. Empty: nobody.
     send_to: tuple[str, ...] = ()
-    # The service types it in the sign-in form when the form shows. It never types a password.
+    # The service types it in the sign-in form when the form shows.
     username: str = ""
+    # The tries of automatic sign-in since the last signed-in check. At MAX_SIGN_IN_TRIES
+    # (sessions.py) the service stops. The owner unlocks it, or a signed-in check clears it.
+    # The count is in the database, so a restart keeps the lock.
+    sign_in_failures: int = 0
+    # The site password, sealed with the master key (secret_box.py). "": none.
+    sealed_password: str = field(default="", repr=False)
 
 
 @dataclass(frozen=True)
@@ -170,6 +176,14 @@ class Store:
                 self._db.execute(
                     "ALTER TABLE sessions ADD COLUMN username TEXT NOT NULL DEFAULT ''"
                 )
+            if "sealed_password" not in columns:  # databases from before saved passwords
+                self._db.execute(
+                    "ALTER TABLE sessions ADD COLUMN sealed_password TEXT NOT NULL DEFAULT ''"
+                )
+            if "sign_in_failures" not in columns:  # databases from before automatic sign-in
+                self._db.execute(
+                    "ALTER TABLE sessions ADD COLUMN sign_in_failures INTEGER NOT NULL DEFAULT 0"
+                )
             # Rename the old driver. Then its sessions keep working. The tools that it did not
             # have stay off: a token that only read mail must not read the school's data
             # until the owner turns these tools on.
@@ -223,7 +237,8 @@ class Store:
             )
 
     _SESSION_COLS = (
-        "name, driver, start_url, created_at, disabled_tools, require_approval, send_to, username"
+        "name, driver, start_url, created_at, disabled_tools, require_approval, send_to, "
+        "username, sign_in_failures, sealed_password"
     )
 
     @staticmethod
@@ -237,6 +252,8 @@ class Store:
             require_approval=bool(row[5]),
             send_to=tuple(json.loads(row[6])),
             username=row[7],
+            sign_in_failures=row[8],
+            sealed_password=row[9],
         )
 
     def create(
@@ -376,6 +393,25 @@ class Store:
     def set_username(self, name: str, username: str) -> None:
         with self._lock:
             self._db.execute("UPDATE sessions SET username = ? WHERE name = ?", (username, name))
+
+    def set_sign_in_failures(self, name: str, failures: int) -> None:
+        with self._lock:
+            self._db.execute(
+                "UPDATE sessions SET sign_in_failures = ? WHERE name = ?", (failures, name)
+            )
+
+    def add_sign_in_failure(self, name: str) -> None:
+        with self._lock:
+            self._db.execute(
+                "UPDATE sessions SET sign_in_failures = sign_in_failures + 1 WHERE name = ?",
+                (name,),
+            )
+
+    def set_sealed_password(self, name: str, sealed: str) -> None:
+        with self._lock:
+            self._db.execute(
+                "UPDATE sessions SET sealed_password = ? WHERE name = ?", (sealed, name)
+            )
 
     def set_send_to(self, name: str, entries: list[str]) -> None:
         with self._lock:

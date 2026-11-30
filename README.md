@@ -20,7 +20,7 @@ and to the site's terms.
  ┌─ one container ─────────────────────────────────────────────────────────┐
  │  Starlette app: MCP router · admin UI · live-view WebSocket proxy        │
  │  per session: Xvfb :1NN  +  x11vnc 127.0.0.1:59NN  +  Chromium profile   │
- │  /data/state.db (sessions, hashed tokens, tool switches, audit)          │
+ │  /data/state.db (sessions, hashed tokens, sealed passwords, audit)       │
  │  /data/profiles/<name>/ (the site's cookies)                             │
  └──────────────────────────────────────────────────────────────────────────┘
 ```
@@ -34,23 +34,28 @@ and to the site's terms.
 | Prompt injection through page content (e.g. an email) | Drivers expose a fixed, small set of tools, and all the Educamos tools only read. The mail tools reply only to the sender of a message. They send new emails only to addresses on the session's **may send to** list. Only you edit this list. It is empty by default, so no new emails go out. The tools cannot forward, reply to all, attach, delete or open links. The tools return page text inside markers that say it is untrusted. Tools that act wait for your approval in the admin UI (on by default, per session) and can be switched off entirely. |
 | The admin UI | OIDC (authorization code + PKCE) with an allowlist of emails, or a password if you have no identity provider; with neither, the admin UI isn't served at all. Signed session cookies, CSRF tokens and an Origin check on every change, strict CSP. The live view is proxied through the app after the same check. |
 | Files that agents download | `file_link` gives a link and not the file content. A file can be too big for a tool result. The link has a random token and needs no bearer token. It works one time, for 10 minutes, and only on the path of its own session. A session keeps 5 links at most: a new link removes the oldest link of that session. The files stay in memory, so a restart removes them. The access log does not show the tokens. The service sends a file as bytes, with a sandbox policy, unless it is a PDF, an image or plain text, so a browser does not run it on this site. The tool downloads only from the file addresses of the site. It does not use a link that the sender of a notice wrote. |
+| Site passwords | The owner types the password on the session page. The service seals it with envelope encryption, as a key service does: a new AES-256-GCM data key for each password, and that data key sealed with the master key `BWS_MASTER_KEY`. Only the environment holds the master key, so the `/data` volume alone gives no password. A sealed password opens only for its own session. No page, log, audit entry or tool result shows the password. After 2 failed automatic sign-ins the service stops (*Sign-in locked*), so that the site does not lock the account. The owner unlocks it on the session page, or saves or removes the password, or signs in in the live view (the next sign-in check sees it). Only a try that sends the password counts. |
 | Tokens at rest | Stored as SHA-256 hashes, shown once on creation or rotation. |
 | Looking automated | A real (non-headless) Chromium, your timezone and locale, health checks at random times within a window, and short random pauses between UI actions. Nothing tries to disguise automation beyond that. |
 
 Not covered: anyone with access to the `/data` volume has the cookies. Back it
-up and store it like a secret.
+up and store it like a secret. With the volume and `BWS_MASTER_KEY` together,
+a person also has the site passwords: keep the key apart from the backups.
 
 ## Using it
 
 1. **Create a session** in the admin UI: pick a name (it becomes `/<name>/mcp`)
    and a driver. For `educamos`, set the start page to the school's address
    (`https://<school>.educamos.com/`). Copy the token. The page does not show it again.
-2. **Username** (optional): on the session's page, under *Browser*. When the
-   sign-in form shows, the service types it there. It never types a password.
-3. **Live view**: sign in to the site in the session's browser, then press
-   **I'm done, check sign-in**. Status turns *Signed in*. For Educamos, the
-   mailbox signs in through Educamos the first time a mail tool runs; if
-   Microsoft asks "Stay signed in?", answer it in the live view.
+2. **Username and password**: on the session's page, under *Browser*. With both,
+   the service signs in by itself: at each sign-in check, and when a tool finds
+   the site signed out. For Educamos, it signs in to the portal with the password,
+   then opens the mailbox through the portal's own mail link and answers the two
+   Microsoft questions (trust the school's domain, stay signed in). It answers no
+   other page. The password needs `BWS_MASTER_KEY`. Without a password, the
+   service only types the username in the form.
+3. **Live view** (without a password): sign in to the site in the session's
+   browser, then press **I'm done, check sign-in**. Status turns *Signed in*.
 4. **Give the agent** the MCP URL and the token as a bearer header.
 
 When the site forces a fresh sign-in, the status shows *Sign-in needed* and the
@@ -128,6 +133,7 @@ narrow thing and return text. Register it in `drivers/__init__.py`.
 | Variable | Default | |
 |---|---|---|
 | `BWS_PUBLIC_URL` | `http://localhost:<port>` | How users and agents reach it. Used for OIDC redirects, Origin checks and URLs shown in the UI. |
+| `BWS_MASTER_KEY` | none | Seals the site passwords: 32 random bytes in base64 (`python3 -c 'import base64,os; print(base64.b64encode(os.urandom(32)).decode())'`). Without it, the service cannot save a password. If you lose it, type each password again. |
 | `BWS_SECRET_KEY` | random per start | Signs admin cookies. 32+ characters; set it, or admins are signed out on every restart. |
 | `BWS_OIDC_ISSUER`, `BWS_OIDC_CLIENT_ID`, `BWS_OIDC_CLIENT_SECRET` | | OIDC sign-in. Redirect URI: `<public url>/admin/callback`. The secret is optional (public client + PKCE). |
 | `BWS_ADMIN_EMAILS` | | Comma-separated emails allowed in. Required for OIDC. |
@@ -145,7 +151,7 @@ narrow thing and return text. Register it in `drivers/__init__.py`.
 **Kubernetes**: reference manifests in [`deploy/k8s/`](deploy/k8s) (one replica,
 `Recreate`, PVC, restricted pod security, read-only root filesystem, egress
 limited to DNS and public HTTPS). Fill in the `CHANGE-ME` values and create a
-Secret `browser-sessions` with `BWS_SECRET_KEY` and `BWS_OIDC_CLIENT_SECRET`.
+Secret `browser-sessions` with `BWS_SECRET_KEY`, `BWS_OIDC_CLIENT_SECRET` and `BWS_MASTER_KEY`.
 
 **Docker**: `compose.yaml` publishes on `127.0.0.1:8080`; put secrets in `.env`.
 

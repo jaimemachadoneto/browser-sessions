@@ -166,10 +166,28 @@
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <label class="field"><span>Username</span>
             <input type="text" name="username" value="{{ session.record.username }}" autocomplete="off" maxlength="200">
-            <small>The service types it in the sign-in form when the form shows. It never types a password. Type the password yourself in the live view.</small>
+            <small>The service types it in the sign-in form when the form shows.</small>
           </label>
           <button class="btn ghost small form-save" aria-label="Save username">Save</button>
         </form>
+        <form method="post" action="/admin/sessions/{{ name }}/password">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <label class="field"><span>Password</span>
+            <input type="password" name="password" autocomplete="new-password" maxlength="500" {% if not has_master_key %}disabled{% endif %}
+              placeholder="{% if session.record.sealed_password %}A password is set{% else %}No password{% endif %}">
+            <small>{% if has_master_key %}With a username and a password, the service signs in by itself. It keeps the password encrypted and never shows it again.{% if session.record.sealed_password %} A password is set.{% endif %}{% else %}The service has no master key (BWS_MASTER_KEY), so it cannot save a password. Type the password yourself in the live view.{% endif %}</small>
+          </label>
+          <div class="btn-row">
+            <button class="btn ghost small form-save" aria-label="Save password" {% if not has_master_key %}disabled{% endif %}>Save</button>
+            {% if session.record.sealed_password %}<button class="btn ghost small" name="remove" value="1" aria-label="Remove password">Remove</button>{% endif %}
+          </div>
+        </form>
+        {% if session.record.sign_in_failures >= max_sign_in_tries %}
+        <div class="notice warn" role="alert">
+          <p>Automatic sign-in stopped after {{ session.record.sign_in_failures }} failed tries, so that the site does not lock the account. Examine the password and the sign-in page in the live view, then unlock. A sign-in in the live view also unlocks it, at the next sign-in check.</p>
+          <form method="post" action="/admin/sessions/{{ name }}/unlock"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn small">{{ icon("refresh") }} Unlock automatic sign-in</button></form>
+        </div>
+        {% endif %}
         <div class="btn-row">
           <form method="post" action="/admin/sessions/{{ name }}/check"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn ghost small">{{ icon("check") }} Check sign-in</button></form>
           <form method="post" action="/admin/sessions/{{ name }}/restart"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn ghost small">{{ icon("refresh") }} Restart browser</button></form>

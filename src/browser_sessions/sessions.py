@@ -11,6 +11,7 @@ import random
 import re
 import shutil
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -22,9 +23,10 @@ from playwright.async_api import BrowserContext, Page, Playwright, async_playwri
 from . import resources
 from .config import Settings
 from .display import HEIGHT, WIDTH, VirtualDisplay, display_env
-from .drivers import DRIVERS, Driver, LoginState, ToolError
+from .drivers import DRIVERS, Driver, LoginRequired, LoginState, ToolError
 from .drivers.base import FileDownload
 from .resources import MemoryStats
+from .secret_box import SecretBox, SecretError
 from .store import Approval, SessionRecord, Store
 
 log = logging.getLogger(__name__)
@@ -100,24 +102,100 @@ def restore_last_session(profile_dir: Path) -> None:
     os.replace(tmp, prefs_file)
 
 
-async def login_check(driver: Driver, page: Any, session: str, username: str) -> LoginState:
-    """Return the sign-in state of a session. When a sign-in is needed, type the username
-    in the sign-in form. Then the owner only types the password."""
+# Two failed automatic sign-ins, then the service stops until the owner unlocks it: more
+# tries can lock the account on the site.
+MAX_SIGN_IN_TRIES = 2
+SIGN_IN_TIMEOUT_S = 90
+
+
+def secret_context(record: SessionRecord) -> str:
+    """What a sealed password of a session is tied to: a new session with the name of a
+    deleted session does not open the password of the deleted session."""
+    return f"{record.name}@{record.created_at!r}"
+
+
+def session_password(record: SessionRecord, box: SecretBox | None) -> str:
+    """The site password of a session, or "" if it has none or it does not open."""
+    if not record.sealed_password or box is None:
+        return ""
+    try:
+        return box.open(record.sealed_password, secret_context(record))
+    except SecretError:
+        log.error("%s: the saved password does not open with the master key", record.name)
+        return ""
+
+
+@dataclass(frozen=True)
+class LoginCheck:
+    state: LoginState
+    # None: the service did not try to sign in. True or False: it tried, and it worked or not.
+    signed_in: bool | None = None
+
+
+async def login_check(
+    driver: Driver,
+    page: Any,
+    session: str,
+    username: str,
+    password: str = "",
+    locked: bool = False,
+    count_try: Callable[[], None] = lambda: None,
+) -> LoginCheck:
+    """Return the sign-in state of a session. When a sign-in is needed, sign in with the
+    password, one time. With no password, or when locked, only type the username in the
+    form: then the owner types the password.
+
+    The driver calls count_try just before it sends the password. So a try counts even
+    when an error or a cancellation comes after it: the lock must hold."""
     state = await asyncio.wait_for(driver.login_state(page), 30)
-    if state is LoginState.LOGIN_REQUIRED and username:
+    if state is not LoginState.LOGIN_REQUIRED or not username:
+        return LoginCheck(state)
+    if password and driver.can_sign_in and not locked:
+        tried = False
+
+        def counted() -> None:
+            nonlocal tried
+            count_try()
+            tried = True
+
         try:
-            await asyncio.wait_for(driver.prefill_login(page, username), 15)
-        except Exception as e:  # noqa: BLE001 - a failed fill must not hide the state
-            log.warning("%s: could not type the username in the sign-in form: %s", session, e)
-    return state
+            await asyncio.wait_for(
+                driver.sign_in(page, username, password, counted), SIGN_IN_TIMEOUT_S
+            )
+        except Exception as e:  # noqa: BLE001 - the state after the try tells the result
+            # Only our own messages: the error of a browser call can hold the typed password.
+            reason = str(e) if isinstance(e, ToolError) else type(e).__name__
+            log.warning("%s: the automatic sign-in failed: %s", session, reason)
+        state = await asyncio.wait_for(driver.login_state(page), 30)
+        log.info("%s: automatic sign-in %s", session, state.value)
+        return LoginCheck(state, signed_in=(state is LoginState.LOGGED_IN) if tried else None)
+    try:
+        await asyncio.wait_for(driver.prefill_login(page, username), 15)
+    except Exception as e:  # noqa: BLE001 - a failed fill must not hide the state
+        log.warning("%s: could not type the username in the sign-in form: %s", session, e)
+    return LoginCheck(state)
 
 
 class Status(StrEnum):
     STARTING = "starting"
     LOGGED_IN = "logged_in"
     LOGIN_REQUIRED = "login_required"
+    SIGN_IN_LOCKED = "sign_in_locked"
     UNRESPONSIVE = "unresponsive"
     DOWN = "down"
+
+
+def sign_in_status(check: LoginCheck, failures: int) -> tuple[Status, int]:
+    """Return the status of the session and its count of failed tries. The tries are
+    counted before they start (login_check). A signed-in session clears the count: also
+    when a person signed in, in the live view."""
+    if check.state is LoginState.LOGGED_IN:
+        return Status.LOGGED_IN, 0
+    if check.state is LoginState.UNKNOWN:
+        return Status.UNRESPONSIVE, failures
+    if failures >= MAX_SIGN_IN_TRIES:
+        return Status.SIGN_IN_LOCKED, failures
+    return Status.LOGIN_REQUIRED, failures
 
 
 @dataclass
@@ -179,8 +257,15 @@ class BrowserSession:
         settings: Settings,
         playwright: Playwright,
         display_number: int,
+        count_try: Callable[[str], None],
+        reset_failures: Callable[[str], None],
     ) -> None:
         self.record = record
+        # The manager keeps the count in the database: an increment there is one update,
+        # so an unlock during a sign-in is not lost.
+        self._count_try = count_try
+        self._reset_failures = reset_failures
+        self._box = SecretBox(settings.master_key) if settings.master_key else None
         self.settings = settings
         self.driver = DRIVERS[record.driver]()
         self.health = Health()
@@ -306,15 +391,21 @@ class BrowserSession:
     async def _check_locked(self) -> Health:
         try:
             page = await self._ensure_running()
-            state = await login_check(self.driver, page, self.name, self.record.username)
+            check = await login_check(
+                self.driver, page, self.name, self.record.username,
+                session_password(self.record, self._box),
+                locked=self.record.sign_in_failures >= MAX_SIGN_IN_TRIES,
+                count_try=lambda: self._count_try(self.name),
+            )  # fmt: skip
         except Exception as e:  # noqa: BLE001
             self.health = Health(Status.UNRESPONSIVE, time.time(), str(e)[:300])
             return self.health
-        status = {
-            LoginState.LOGGED_IN: Status.LOGGED_IN,
-            LoginState.LOGIN_REQUIRED: Status.LOGIN_REQUIRED,
-            LoginState.UNKNOWN: Status.UNRESPONSIVE,
-        }[state]
+        failures = self.record.sign_in_failures  # after the try, if one was counted
+        status, new_failures = sign_in_status(check, failures)
+        if new_failures != failures:
+            self._reset_failures(self.name)
+        if status is Status.SIGN_IN_LOCKED and check.signed_in is False:
+            log.warning("%s: automatic sign-in stopped after %d tries", self.name, failures)
         self.health = Health(status, time.time(), None, self.health.last_used_at)
         return self.health
 
@@ -376,7 +467,19 @@ class BrowserSession:
             page = await self._ensure_running()
             self.health.last_used_at = time.time()
             try:
-                return await asyncio.wait_for(self.driver.call(page, name, args), TOOL_TIMEOUT_S)
+                try:
+                    return await asyncio.wait_for(
+                        self.driver.call(page, name, args), TOOL_TIMEOUT_S
+                    )
+                except LoginRequired:
+                    # The site signed out since the last health check (it does after some
+                    # idle time). Sign in now, then do the call again, one time.
+                    if (await self._check_locked()).status is not Status.LOGGED_IN:
+                        raise
+                    page = await self._ensure_running()
+                    return await asyncio.wait_for(
+                        self.driver.call(page, name, args), TOOL_TIMEOUT_S
+                    )
             except TimeoutError as e:
                 raise ToolError("The browser took too long. Try again later.") from e
 
@@ -453,7 +556,10 @@ class SessionManager:
 
     def _make(self, record: SessionRecord) -> Session:
         assert self._pw is not None, "SessionManager.start() first"
-        return BrowserSession(record, self.settings, self._pw, self._free_display())
+        return BrowserSession(
+            record, self.settings, self._pw, self._free_display(),
+            self.count_sign_in_try, lambda name: self.set_sign_in_failures(name, 0),
+        )  # fmt: skip
 
     async def _start_session(self, record: SessionRecord) -> Session:
         session = self._make(record)
@@ -523,6 +629,28 @@ class SessionManager:
 
     def set_username(self, name: str, username: str) -> None:
         self.store.set_username(name, username)
+        self._refresh(name)
+
+    def set_password(self, name: str, password: str) -> None:
+        """Seal and save the site password ("" removes it). A new password clears a lock."""
+        record = self.store.get(name)
+        if record is None:
+            raise ValueError("No such session")
+        sealed = ""
+        if password:
+            if self.settings.master_key is None:
+                raise ValueError("No master key (BWS_MASTER_KEY): the service cannot save it")
+            sealed = SecretBox(self.settings.master_key).seal(password, secret_context(record))
+        self.store.set_sealed_password(name, sealed)
+        self.store.set_sign_in_failures(name, 0)
+        self._refresh(name)
+
+    def count_sign_in_try(self, name: str) -> None:
+        self.store.add_sign_in_failure(name)
+        self._refresh(name)
+
+    def set_sign_in_failures(self, name: str, failures: int) -> None:
+        self.store.set_sign_in_failures(name, failures)
         self._refresh(name)
 
     def set_send_to(self, name: str, entries: list[str]) -> None:

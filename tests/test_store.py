@@ -222,3 +222,35 @@ def test_parse_send_to_refuses(bad: str) -> None:
 
     with pytest.raises(ValueError, match="not an address"):
         parse_send_to(bad)
+
+
+def test_sign_in_failures(tmp_path: Path) -> None:
+    import sqlite3
+
+    store = Store(tmp_path / "state.db")
+    store.create("mail", "fake", "https://a")
+    assert store.get("mail").sign_in_failures == 0  # type: ignore[union-attr]
+    store.set_sign_in_failures("mail", 2)
+    store.close()
+    # A restart keeps the count: the lock must hold after a restart.
+    assert Store(tmp_path / "state.db").get("mail").sign_in_failures == 2  # type: ignore[union-attr]
+    db = sqlite3.connect(tmp_path / "state.db")
+    db.execute("ALTER TABLE sessions DROP COLUMN sign_in_failures")
+    db.commit()
+    db.close()
+    assert Store(tmp_path / "state.db").get("mail").sign_in_failures == 0  # type: ignore[union-attr]
+
+
+def test_sealed_password(store: Store) -> None:
+    store.create("escola", "fake", "https://a")
+    assert store.get("escola").sealed_password == ""  # type: ignore[union-attr]
+    store.set_sealed_password("escola", "sealed-value")
+    assert store.get("escola").sealed_password == "sealed-value"  # type: ignore[union-attr]
+    assert "sealed-value" not in repr(store.get("escola"))
+
+
+def test_a_failed_try_adds_one_in_the_database(store: Store) -> None:
+    store.create("escola", "fake", "https://a")
+    store.set_sign_in_failures("escola", 1)
+    store.add_sign_in_failure("escola")
+    assert store.get("escola").sign_in_failures == 2  # type: ignore[union-attr]

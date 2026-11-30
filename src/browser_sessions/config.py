@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import base64
 import logging
 import os
 import secrets
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlparse
@@ -22,6 +23,18 @@ def _bool(value: str | None, default: bool) -> bool:
     if value is None or value == "":
         return default
     return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _master_key(value: str) -> bytes | None:
+    if not value:
+        return None
+    try:
+        key = base64.b64decode(value, validate=True)
+    except ValueError:
+        key = b""
+    if len(key) != 32:  # noqa: PLR2004 - AES-256
+        raise ValueError("BWS_MASTER_KEY must be 32 random bytes in base64")
+    return key
 
 
 @dataclass(frozen=True)
@@ -47,6 +60,9 @@ class Settings:
     # Keep-alive: a health check at a random point in this window (minutes).
     health_min_minutes: float = 20
     health_max_minutes: float = 40
+    # Seals the site passwords that the owner types (secret_box.py). Only the environment
+    # holds it, so the database alone does not give a password. None: no saved passwords.
+    master_key: bytes | None = field(default=None, repr=False)
 
     @property
     def admin_auth(self) -> AdminAuth | None:
@@ -123,4 +139,5 @@ class Settings:
             locale=env.get("BWS_LOCALE", "es-ES"),
             health_min_minutes=float(env.get("BWS_HEALTH_MIN_MINUTES", "20")),
             health_max_minutes=float(env.get("BWS_HEALTH_MAX_MINUTES", "40")),
+            master_key=_master_key(env.get("BWS_MASTER_KEY", "")),
         )

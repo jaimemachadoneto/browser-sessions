@@ -87,7 +87,13 @@ class App:
         self, session: str, token: str, scope: Scope, receive: Receive, send: Send
     ) -> None:
         # Only a GET request uses the link. A request with a different method must not use it.
-        file = self.router.downloads.take(session, token) if scope["method"] == "GET" else None
+        # A link of a deleted session must not work: the owner removed its access.
+        exists = session in self.manager.sessions
+        file = (
+            self.router.downloads.take(session, token)
+            if exists and scope["method"] == "GET"
+            else None
+        )
         if file is None:
             await PlainTextResponse("Not found", 404)(scope, receive, send)
             return

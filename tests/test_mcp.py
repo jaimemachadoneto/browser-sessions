@@ -336,3 +336,13 @@ def test_the_access_log_hides_link_tokens() -> None:
     assert RedactLinkTokens().filter(record)
     assert "a" * 43 not in record.getMessage()
     assert "/docs/files/[token]" in record.getMessage()
+
+
+@pytest.mark.usefixtures("file_driver")
+async def test_a_link_stops_when_its_session_is_deleted(
+    app: App, client: httpx.AsyncClient
+) -> None:
+    _, token = await app.manager.create("docs", "files", None)
+    path = await link_path(client, "docs", token)
+    await app.manager.delete("docs")
+    assert (await client.get(path)).status_code == 404

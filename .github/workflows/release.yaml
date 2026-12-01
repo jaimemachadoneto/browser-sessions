@@ -1,0 +1,22 @@
+# `deploy patch|minor|major` pushes the vX.Y.Z tag that starts this workflow.
+# It publishes the image as X.Y.Z and sha-<commit>, then opens the PR in home-ops.
+# The MY_PAT secret must push a branch to home-ops and open a PR there.
+name: release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  release:
+    uses: jaimemachadoneto/devbase-stacks/.github/workflows/image.yaml@v0.3.0
+    with:
+      image: ghcr.io/jaimemachadoneto/browser-sessions
+      release: true
+      gitops-file: kubernetes/apps/selfhosted/browser-sessions/app/helmrelease.yaml
+    secrets:
+      gitops-token: ${{ secrets.MY_PAT }}

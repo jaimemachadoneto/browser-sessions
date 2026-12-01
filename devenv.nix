@@ -28,4 +28,7 @@
   env.BWS_DATA_DIR = "./.data";
 
   base.commands.run = [ "python -m browser_sessions" ];
+
+  # `deploy patch|minor|major` tags main; .github/workflows/release.yaml publishes it.
+  base.release.enable = true;
 }

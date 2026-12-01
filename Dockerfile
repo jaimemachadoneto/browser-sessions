@@ -3,9 +3,17 @@
 FROM mcr.microsoft.com/playwright/python:v1.61.0-noble
 
 # Virtual display, VNC server, keyboard input for paste, and the noVNC web client.
+# The upgrade gets the security fixes that the base image does not have yet.
 RUN apt-get update \
+ && apt-get upgrade -y \
  && apt-get install -y --no-install-recommends xvfb x11vnc xdotool xclip novnc \
  && rm -rf /var/lib/apt/lists/*
+
+# The base image installs virtualenv with pip. The app runs from /app/.venv and does not
+# use it, so remove it and the packages it needs: the scan finds vulnerabilities there.
+RUN python3 -m pip uninstall -y --break-system-packages \
+      virtualenv filelock distlib platformdirs python-discovery \
+ && rm -rf /root/.cache/virtualenv
 
 COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /usr/local/bin/uv
 ENV UV_PYTHON_DOWNLOADS=never \

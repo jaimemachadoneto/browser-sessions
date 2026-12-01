@@ -76,6 +76,7 @@ class FakeOutlook:
     signed_in: bool = True
     calls: list[dict[str, Any]] = field(default_factory=list)
     sent: list[dict[str, Any]] = field(default_factory=list)  # CreateItem bodies
+    updated: list[dict[str, Any]] = field(default_factory=list)  # UpdateItem bodies
     # Ways to fail, as the real service can:
     page_calls: bool = True  # False: the page sends no request, so no headers to take
     status: dict[str, int] = field(default_factory=dict)  # action -> HTTP status
@@ -300,6 +301,15 @@ class FakeOutlook:
                 }
             }
         }
+
+    def _UpdateItem(self, body: dict[str, Any]) -> dict[str, Any]:
+        self.updated.append(body["Body"])
+        ids = {c["ItemId"]["Id"] for c in body["Body"]["ItemChanges"]}
+        for c in self.conversations:
+            if any(m.id in ids for m in c.messages):
+                c.unread = 0
+        ok = {"ResponseClass": "Success", "ResponseCode": "NoError", "Items": []}
+        return {"Body": {"ResponseMessages": {"Items": [ok for _ in ids]}}}
 
     def _search(self, body: dict[str, Any]) -> dict[str, Any]:
         # The real service answers 400 to a request id of zeros (seen 2026-11-29).

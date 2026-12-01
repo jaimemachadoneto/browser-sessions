@@ -190,6 +190,27 @@ async def test_read_message(page: Page) -> None:
     assert UNTRUSTED_NOTE in text
 
 
+async def test_read_message_leaves_the_conversation_unread(
+    page: Page, outlook: FakeOutlook
+) -> None:
+    await call(page, "read_message", id="conv-sortida")
+    assert "UpdateItem" not in outlook.actions()
+    assert "| unread" in await call(page, "list_messages")
+
+
+async def test_read_message_marks_the_conversation_read_when_asked(
+    page: Page, outlook: FakeOutlook
+) -> None:
+    text = await call(page, "read_message", id="conv-sortida", mark_read=True)
+    assert "Can Pla" in text
+    [update] = outlook.updated
+    assert update["SuppressReadReceipts"] is True  # the sender gets no read receipt
+    changes = update["ItemChanges"]
+    assert [c["ItemId"]["Id"] for c in changes] == ["item-a", "item-b"]
+    assert all(c["Updates"][0]["Item"]["IsRead"] is True for c in changes)
+    assert "| unread" not in await call(page, "list_messages")
+
+
 async def test_read_message_of_an_unknown_id(page: Page) -> None:
     with pytest.raises(ToolError, match="list_messages"):
         await call(page, "read_message", id="conv-none")

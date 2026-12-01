@@ -318,6 +318,34 @@ class Mail(Driver):
             f"Date: {target['_date']}\n\n{text}\n\n--- The reply ---\n{args['body']}"
         )
 
+    async def _mark_read(self, tab: Page, items: list[dict[str, Any]]) -> None:
+        changes = [
+            {
+                "__type": "ItemChange:#Exchange",
+                "ItemId": i["ItemId"],
+                "Updates": [
+                    {
+                        "__type": "SetItemField:#Exchange",
+                        "Path": {"__type": "PropertyUri:#Exchange", "FieldURI": "IsRead"},
+                        "Item": {"__type": "Message:#Exchange", "IsRead": True},
+                    }
+                ],
+            }
+            for i in items
+            if isinstance(i.get("ItemId"), dict)
+        ]
+        if not changes:
+            return
+        body = await self._owa.call(tab, "UpdateItem", {
+            "__type": "UpdateItemRequest:#Exchange",
+            "ItemChanges": changes,
+            "ConflictResolution": "AlwaysOverwrite",
+            "MessageDisposition": "SaveOnly",
+            # A read receipt tells the sender that the parent read the message.
+            "SuppressReadReceipts": True,
+        })  # fmt: skip
+        first_message(body)
+
     async def _reply_target(self, tab: Page, items: list[dict[str, Any]]) -> dict[str, Any]:
         """The last message from someone else: a reply goes to its sender only."""
         mine = await self._owa.owner(tab)
@@ -449,10 +477,10 @@ class Mail(Driver):
     @tool(
         "read_message",
         "Open a conversation by id and return its messages as text, oldest first: sender, "
-        "date, recipients and body.",
+        "date, recipients and body. The messages stay unread unless you pass mark_read: true.",
         {
             "type": "object",
-            "properties": {"id": {"type": "string"}},
+            "properties": {"id": {"type": "string"}, "mark_read": {"type": "boolean"}},
             "required": ["id"],
             "additionalProperties": False,
         },
@@ -461,6 +489,8 @@ class Mail(Driver):
         conversation_id = _check_id(args["id"])
         tab = await self._outlook(page)
         items = await self._items(tab, conversation_id)
+        if args.get("mark_read"):
+            await self._mark_read(tab, items)
         parts = []
         for i in items:
             name, address = _person(i.get("From"))

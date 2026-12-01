@@ -3,9 +3,10 @@
 FROM mcr.microsoft.com/playwright/python:v1.61.0-noble
 
 # Virtual display, VNC server, keyboard input for paste, and the noVNC web client.
-# The upgrade gets the security fixes that the base image does not have yet.
+# The upgrade gets the security fixes that the base image does not have yet. Ubuntu
+# releases some fixes in phases; without the option, apt holds them back.
 RUN apt-get update \
- && apt-get upgrade -y \
+ && apt-get upgrade -y -o APT::Get::Always-Include-Phased-Updates=true \
  && apt-get install -y --no-install-recommends xvfb x11vnc xdotool xclip novnc \
  && rm -rf /var/lib/apt/lists/*
 
